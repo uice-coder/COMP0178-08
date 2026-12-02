@@ -3,11 +3,28 @@
 // TODO: Extract $_POST variables, check they're OK, and attempt to create
 // an account. Notify user of success/failure and redirect/give navigation 
 // options.
+if(session_status()===PHP_SESSION_NONE){
+    session_start();
+}
+
 require_once __DIR__."/db.php";
 
 if($_SERVER["REQUEST_METHOD"]!=="POST") {
     header("Location:register.php");
     exit;
+}
+
+$submitted_token=$_POST["csrf_token"]?? null;
+$session_token=$_SESSION["csrf_token"]?? null;
+
+if(
+    !is_string($submitted_token) ||
+    !is_string($session_token) ||
+    strlen($submitted_token)!==64 ||
+    !hash_equals($session_token, $submitted_token)
+) {
+    http_response_code(403);
+    exit("Your form expired. Please go back and try again.");
 }
 
 $firstName=trim($_POST["firstName"]??"");

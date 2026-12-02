@@ -16,6 +16,14 @@ if($_SERVER["REQUEST_METHOD"]!=="POST"){
 
 /* TODO #1: Connect to MySQL database (perhaps by requiring a file that
             already does this). */
+
+$submitted_token=$_POST["csrf_token"]?? null;
+$session_token=$_SESSION["csrf_token"]?? null;
+
+if(!is_string($submitted_token) || !is_string($session_token) || strlen($session_token) !== 64 || !hash_equals($session_token, $submitted_token)){
+    http_response_code(403);
+    exit("Invalid CSRF token.");
+}
 require_once __DIR__ . "/db.php";
 
 try{

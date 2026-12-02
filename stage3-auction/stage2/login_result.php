@@ -13,6 +13,19 @@ if($_SERVER["REQUEST_METHOD"]!=="POST"){
     exit;
 }
 
+$submitted_token=$_POST["csrf_token"]?? null;
+$session_token=$_SESSION["csrf_token"]?? null;
+
+if(
+    !is_string($submitted_token) ||
+    !is_string($session_token) ||
+    strlen($submitted_token)!==64 ||
+    !hash_equals($session_token, $submitted_token)
+) {
+    http_response_code(403);
+    exit("Your form expired. Please go back and try again.");
+}
+
 $email=trim($_POST["email"]??"");
 $password=$_POST["password"]??"";
 
@@ -54,6 +67,8 @@ try{
     }
 
     session_regenerate_id(true);
+    $_SESSION['csrf_token']=bin2hex(random_bytes(32));
+  
     unset($_SESSION['bid_csrf'], $_SESSION['bid_feedback']);
 
     $_SESSION["logged_in"]=true;

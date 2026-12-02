@@ -6,8 +6,14 @@
   if(session_status()===PHP_SESSION_NONE){
     session_start();
   }
+    if(
+      !is_string($_SESSION['csrf_token'] ?? null) ||
+      strlen($_SESSION['csrf_token']) !== 64
+    ) {
+      $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    }
+    ?>
 
-?>
 
 
 <!doctype html>
@@ -39,7 +45,11 @@
   // Displays either login or logout on the right, depending on user's
   // current status (session).
   if (isset($_SESSION['logged_in']) && $_SESSION['logged_in'] == true) {
-    echo '<a class="nav-link" href="logout.php">Logout</a>';
+    echo '
+      <form method="POST" action="logout.php">
+        <input type="hidden" name="csrf_token" value="' . htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') . '">
+        <button type="submit" class="btn nav-link">Logout</button>
+      </form>';
   }
   else {
     echo '<button type="button" class="btn nav-link" data-toggle="modal" data-target="#loginModal">Login</button>';
@@ -56,18 +66,25 @@
     </li>
 <?php if (!empty($_SESSION['userID'])): ?>
     <li class="nav-item"><a class="nav-link" href="notifications.php">Notifications</a></li>
+    <li class="nav-item"><a class="nav-link" href="myorders.php">My Orders</a></li>
 <?php endif; ?>
 <?php
-  if (isset($_SESSION['account_type']) && $_SESSION['account_type'] == 'buyer') {
+  if (!empty($_SESSION['userID']) && !empty($_SESSION['is_buyer'])) {
   echo('
+  <li class="nav-item mx-1">
+      <a class="nav-link" href="mywatchlist.php">My Watchlist</a>
+    </li>
+
 	<li class="nav-item mx-1">
       <a class="nav-link" href="mybids.php">My Bids</a>
     </li>
-	<li class="nav-item mx-1">
+
+  <li class="nav-item mx-1">
       <a class="nav-link" href="recommendations.php">Recommended</a>
-    </li>');
+    </li>
+	');
   }
-  if (isset($_SESSION['account_type']) && $_SESSION['account_type'] == 'seller') {
+  if (!empty($_SESSION['userID']) && !empty($_SESSION['is_seller'])) {
   echo('
 	<li class="nav-item mx-1">
       <a class="nav-link" href="mylistings.php">My Listings</a>
@@ -93,6 +110,7 @@
       <!-- Modal body -->
       <div class="modal-body">
         <form method="POST" action="login_result.php">
+          <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
           <div class="form-group">
             <label for="email">Email</label>
             <input type="email" class="form-control" id="email" name="email" placeholder="Email" required>

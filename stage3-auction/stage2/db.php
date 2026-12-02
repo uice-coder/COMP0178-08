@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+
+date_default_timezone_set('UTC');
 // reading the local settings from .env
 function load_env(): void {
     $file = dirname(__DIR__) . '/.env';

@@ -15,7 +15,8 @@
   $service = new AuctionService($pdo);
   $service->settleDue();
   try {
-    $auction = $service->auction($item_id);
+    $viewerId = !empty($_SESSION['userID']) ? (int)$_SESSION['userID'] : null;
+    $auction = $service->auction($item_id, $viewerId);
   } catch (DomainException $exception) {
     http_response_code(404);
     exit('Auction not found.');
@@ -66,6 +67,44 @@
 
   <div class="col-sm-4"> <!-- Right col with bidding info -->
 
+<?php endif; ?>
+
+<?php
+  if (
+    !$refresh
+    && !empty($_SESSION['userID'])
+    && !empty($_SESSION['is_buyer'])
+    && (int)$_SESSION['userID'] !== (int)$auction['seller_id']
+  ):
+  ?>
+  <form method="POST" action="watchlist_action.php" class="mb-3">
+    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>">
+    <input type="hidden" name="auction_id" value="<?= (int)$item_id ?>">
+    
+    <input type="hidden" name="action" value="<?= $auction['watching'] ? 'unwatch' : 'watch' ?>">
+    <button type="submit" class="btn btn-outline-primary">
+      <?= $auction['watching']
+          ? 'Remove from watchlist'
+          : 'Add to watchlist' ?>
+     </button>
+    </form>
+    <?php endif; ?>
+<?php
+if(
+  !$refresh
+  && !empty($_SESSION['userID'])
+  && !empty($_SESSION['is_seller'])
+  && (int)$_SESSION['userID'] === (int)$auction['seller_id']
+  && $status === 'open'
+  && (int)$auction['bid_count'] === 0
+  && $auction['ends_at'] > gmdate('Y-m-d H:i:s')
+):
+?>
+  <form method="POST" action="cancel_auction.php">
+    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
+    <input type="hidden" name="auction_id" value="<?= (int)$item_id ?>">
+    <button type="submit" class="btn btn-danger">Cancel auction</button>
+  </form>
 <?php endif; ?>
 <section id="auction-update" data-status="<?= htmlspecialchars($status, ENT_QUOTES, 'UTF-8') ?>"
          data-refresh="listing.php?item_id=<?= $item_id ?>&amp;refresh=1">

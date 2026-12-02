@@ -1,4 +1,4 @@
-"""Run the Stage 2 forms against a fresh SQLite demo database on loopback."""
+"""Exercise real PHP pages against an isolated temporary SQLite database."""
 import http.cookiejar
 import os
 from pathlib import Path
@@ -11,9 +11,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from html.parser import HTMLParser
 
 ROOT = Path(__file__).resolve().parents[1]
-PHP = os.environ.get("PHP_BIN", "php")
+PHP = os.environ.get('PHP_BIN', 'php')
 
 
 def browser():
@@ -22,11 +23,43 @@ def browser():
     )
 
 
+def csrf_token(page, action, field='csrf_token'):
+    """Select a specific form: account/watch tokens and bid tokens are distinct."""
+    class Parser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.in_form = False
+            self.token = None
+
+        def handle_starttag(self, tag, attrs):
+            attrs = dict(attrs)
+            if tag == 'form':
+                self.in_form = attrs.get('action') == action
+            elif tag == 'input' and self.in_form and attrs.get('name') == field:
+                self.token = attrs.get('value')
+
+        def handle_endtag(self, tag):
+            if tag == 'form':
+                self.in_form = False
+
+    parser = Parser()
+    parser.feed(page)
+    assert isinstance(parser.token, str) and re.fullmatch(r'[0-9a-f]{64}', parser.token), (action, field)
+    return parser.token
+
+
 def run(url, database):
+    passed = 0
+
+    def done(name):
+        nonlocal passed
+        passed += 1
+        print('PASS ' + name)
+
     def request(session, path, fields=None, expected=200):
         body = urllib.parse.urlencode(fields).encode() if fields is not None else None
         try:
-            response = session.open(f"{url}/{path}", body, timeout=5)
+            response = session.open(f'{url}/{path}', body, timeout=10)
         except urllib.error.HTTPError as error:
             response = error
         with response:
@@ -34,94 +67,241 @@ def run(url, database):
             assert response.code == expected, (path, response.code, page)
             return page
 
-    def login(email):
+    def login(email, first_page='browse.php'):
         session = browser()
-        result = request(session, "login_result.php", {
-            "email": email, "password": "zimugao",
-        })
-        assert "Login successful!" in result
+        initial = request(session, first_page)
+        token = csrf_token(initial, 'login_result.php')
+        credentials = {'email': email, 'password': 'zimugao'}
+        request(session, 'login_result.php', credentials, expected=403)
+        request(session, 'login_result.php', credentials | {'csrf_token[]': token}, expected=403)
+        result = request(session, 'login_result.php', credentials | {'csrf_token': token})
+        assert 'Login successful!' in result
+        new_token = csrf_token(request(session, 'browse.php'), 'logout.php')
+        assert new_token != token, 'Login must rotate the account CSRF token'
         return session
 
-    buyer = login("buyer@qq.com")
-    seller = login("seller@qq.com")
-    rival = login("rival@qq.com")
-    login("both@qq.com")
+    # A first-time visitor can log in from a page that already started its session.
+    buyer = login('buyer@qq.com', 'listing.php?item_id=1')
+    seller = login('seller@qq.com')
+    rival = login('rival@qq.com')
+    both = login('both@qq.com')
     guest = browser()
+    done('login CSRF rejection, token rotation, and direct-detail entry')
 
-    assert "Bootstrap" in request(guest, "css/bootstrap.min.css")
-    request(guest, "css/custom.css")
-    assert "Bootstrap" in request(guest, "js/bootstrap.bundle.min.js")
-    listing = "listing.php?item_id=1"
-    with sqlite3.connect(database) as connection:
-        assert connection.execute("SELECT COUNT(*) FROM Bid WHERE auctionID=1").fetchone() == (2,)
-        assert 'name="csrf"' not in request(seller, listing)
-        initial = request(rival, listing + "&refresh=1")
-        assert "£51.00" in initial and "<!doctype" not in initial
-        token = re.search(r'name="csrf" value="([0-9a-f]{64})"', request(buyer, listing))[1]
-        bid = {"auction_id": 1, "amount": "66.00", "csrf": token}
-        request(guest, "place_bid.php", bid, expected=403)
-        request(buyer, "place_bid.php", bid | {"csrf": ""}, expected=403)
-        request(buyer, "place_bid.php", {"auction_id": 1, "amount[]": "66", "csrf": token}, expected=400)
-        for bad_amount in ("hello", "-1.00", "66.001", "1e2"):
-            invalid = request(buyer, "place_bid.php", bid | {"amount": bad_amount})
-            assert "Enter a positive price with at most two decimal places." in invalid
-        invalid = request(buyer, "place_bid.php", bid | {"amount": "51.99"})
-        assert "Bid at least £52.00" in invalid
-        assert connection.execute("SELECT COUNT(*) FROM Bid WHERE auctionID=1").fetchone() == (2,)
-        assert "Your bid was placed." in request(buyer, "place_bid.php", bid)
-        changed = request(rival, listing + "&refresh=1")
-        assert "£66.00" in changed and "Minimum £67.00" in changed
-        assert "£66.00" in request(buyer, "mybids.php")
-        assert "£66.00" in request(seller, "mylistings.php")
-        assert "£66.00" in request(guest, "browse.php?order_by=pricehigh")
+    dual_nav = request(both, 'browse.php')
+    for target in ['mybids.php', 'mywatchlist.php', 'recommendations.php', 'mylistings.php', 'create_auction.php', 'myorders.php']:
+        assert f'href="{target}"' in dual_nav, target
+    done('dual-role navigation and order link')
+    assert 'Bootstrap' in request(guest, 'css/bootstrap.min.css')
+    request(guest, 'css/custom.css')
+    assert 'Bootstrap' in request(guest, 'js/bootstrap.bundle.min.js')
+    done('bundled presentation assets')
 
-        connection.execute("UPDATE Auction SET endsAt = datetime('now', '-1 minute') WHERE auctionID=1")
-        connection.commit()
-        assert "Sold to" in request(guest, listing + "&refresh=1")
-        assert "You won!" in request(buyer, "notifications.php")
-        assert "Your auction City bicycle sold for £66.00" in request(seller, "notifications.php")
-        assert "You won!" not in request(rival, "notifications.php")
-        expired = request(buyer, "place_bid.php", bid | {"amount": "67.00"})
-        assert "This auction has ended." in expired
-        assert connection.execute("SELECT COUNT(*) FROM Bid WHERE auctionID=1").fetchone() == (3,)
-        assert connection.execute("SELECT COUNT(*) FROM SaleOrder WHERE auctionID=1").fetchone() == (1,)
-    print("PASS Stage 2 HTTP: login, valid and invalid POSTs, live fragment, views, settlement and notices.")
+    with sqlite3.connect(database) as db:
+        scalar = lambda sql, args=(): db.execute(sql, args).fetchone()[0]
+        buyer_id = scalar("SELECT userID FROM User WHERE email='buyer@qq.com'")
+        rival_id = scalar("SELECT userID FROM User WHERE email='rival@qq.com'")
+        listing = 'listing.php?item_id=1'
+        assert scalar('SELECT COUNT(*) FROM Bid WHERE auctionID=1') == 2
+        assert 'action="place_bid.php"' not in request(seller, listing)
+        assert 'action="watchlist_action.php"' not in request(seller, listing)
+        guest_fragment = request(guest, listing + '&refresh=1')
+        assert 'action="watchlist_action.php"' not in guest_fragment
+        assert 'action="cancel_auction.php"' not in guest_fragment
+        assert '$_SESSION' not in guest_fragment
+        done('detail form permissions and clean polling fragment')
+
+        recommendation = request(buyer, 'recommendations.php')
+        assert 'Compact film camera' in recommendation
+        request(seller, 'recommendations.php', expected=403)
+        done('collaborative recommendation rendering and seller restriction')
+
+        # The initial buyer watches the bicycle and camera. Rival watches neither.
+        assert 'Compact film camera' in request(buyer, 'mywatchlist.php')
+        assert 'Compact film camera' not in request(rival, 'mywatchlist.php')
+        request(seller, 'mywatchlist.php', expected=403)
+        request(guest, 'mywatchlist.php', expected=403)
+        done('watchlist rendering, isolation and roles')
+
+        watch_token = csrf_token(request(buyer, 'listing.php?item_id=2'), 'watchlist_action.php')
+        watch = {'auction_id': 2, 'action': 'unwatch', 'csrf_token': watch_token}
+        request(guest, 'watchlist_action.php', watch, expected=403)
+        request(buyer, 'watchlist_action.php', watch | {'csrf_token': ''}, expected=403)
+        request(buyer, 'watchlist_action.php', watch | {'auction_id': 'bad'}, expected=400)
+        request(buyer, 'watchlist_action.php', watch | {'action': 'delete'}, expected=400)
+        request(buyer, 'watchlist_action.php', expected=405)
+        done('watch endpoint rejects guest, CSRF, invalid ID/action and GET')
+        page = request(buyer, 'watchlist_action.php', watch)
+        assert 'Add to watchlist' in page
+        assert scalar('SELECT COUNT(*) FROM WatchlistEntry WHERE buyerID=? AND auctionID=2', (buyer_id,)) == 0
+        assert 'Compact film camera' not in request(buyer, 'mywatchlist.php')
+        request(buyer, 'watchlist_action.php', watch | {'action': 'watch'})
+        request(buyer, 'watchlist_action.php', watch | {'action': 'watch'})
+        assert scalar('SELECT COUNT(*) FROM WatchlistEntry WHERE buyerID=? AND auctionID=2', (buyer_id,)) == 1
+        assert 'Remove from watchlist' in request(buyer, 'listing.php?item_id=2')
+        done('watch/unwatch persistence and duplicate prevention')
+        seller_token = csrf_token(request(seller, 'browse.php'), 'logout.php')
+        request(seller, 'watchlist_action.php', watch | {'csrf_token': seller_token, 'action': 'watch'}, expected=422)
+        both_token = csrf_token(request(both, 'browse.php'), 'logout.php')
+        request(both, 'watchlist_action.php', watch | {'auction_id': 3, 'csrf_token': both_token, 'action': 'watch'}, expected=422)
+        done('watch service rejects seller-only and own-auction requests')
+
+        assert 'Completed demo: reading chair' in request(buyer, 'myorders.php')
+        assert 'Completed demo: reading chair' in request(seller, 'myorders.php')
+        assert 'Completed demo: reading chair' not in request(rival, 'myorders.php')
+        request(guest, 'myorders.php', expected=403)
+        done('order rendering, buyer/seller access and privacy')
+
+        # Register through the real form, and verify rejected submissions do not insert.
+        registration_session = browser()
+        reg_token = csrf_token(request(registration_session, 'register.php'), 'process_registration.php')
+        reg = {'firstName': '<b>Test</b>', 'lastName': 'Buyer', 'email': 'http-new@example.test',
+               'password': 'Http-Password-2026!', 'passwordConfirmation': 'Http-Password-2026!', 'accountType': 'buyer'}
+        users_before = scalar('SELECT COUNT(*) FROM User')
+        request(registration_session, 'process_registration.php', reg, expected=403)
+        assert scalar('SELECT COUNT(*) FROM User') == users_before
+        assert 'Registration successful!' in request(registration_session, 'process_registration.php', reg | {'csrf_token': reg_token})
+        assert scalar('SELECT COUNT(*) FROM User') == users_before + 1
+        done('registration CSRF and valid account persistence')
+
+        create_token = csrf_token(request(seller, 'create_auction.php'), 'create_auction_result.php')
+        item_title = '<b>HTTP listing</b>'
+        create = {'auctionTitle': item_title, 'auctionDetails': "A listing with <script>alert('x')</script> in the description.",
+                  'auctionCondition': 'Used', 'auctionCategory': 1, 'auctionStartPrice': '10.00',
+                  'auctionBidIncrement': '1.00', 'auctionReservePrice': '',
+                  'auctionEndDate': time.strftime('%Y-%m-%dT%H:%M', time.gmtime(time.time() + 3600))}
+        auctions_before = scalar('SELECT COUNT(*) FROM Auction')
+        request(seller, 'create_auction_result.php', create, expected=403)
+        assert scalar('SELECT COUNT(*) FROM Auction') == auctions_before
+        assert 'Auction successfully created!' in request(seller, 'create_auction_result.php', create | {'csrf_token': create_token})
+        new_id = scalar('SELECT auctionID FROM Auction WHERE title=?', (item_title,))
+        assert scalar('SELECT reservePrice IS NULL FROM Auction WHERE auctionID=?', (new_id,)) == 1
+        done('creation CSRF, valid listing and nullable reserve')
+        for page in [request(guest, 'browse.php'), request(seller, 'mylistings.php'), request(guest, f'listing.php?item_id={new_id}')]:
+            assert '&lt;b&gt;HTTP listing&lt;/b&gt;' in page
+            assert '<b>HTTP listing</b>' not in page
+            assert "<script>alert('x')</script>" not in page
+        done('stored HTML is escaped in browse, seller list and detail')
+
+        cancel_page = request(seller, f'listing.php?item_id={new_id}')
+        cancel_token = csrf_token(cancel_page, 'cancel_auction.php')
+        cancel = {'auction_id': new_id, 'csrf_token': cancel_token}
+        request(seller, 'cancel_auction.php', expected=405)
+        request(guest, 'cancel_auction.php', cancel, expected=403)
+        request(seller, 'cancel_auction.php', cancel | {'csrf_token': ''}, expected=403)
+        request(seller, 'cancel_auction.php', cancel | {'auction_id': 'bad'}, expected=400)
+        request(both, 'cancel_auction.php', cancel | {'csrf_token': both_token}, expected=422)
+        request(seller, 'cancel_auction.php', cancel | {'auction_id': 1}, expected=422)
+        done('cancel endpoint checks method, token, ID, ownership and existing bids')
+        assert 'Auction cancelled.' in request(seller, 'cancel_auction.php', cancel)
+        assert scalar('SELECT status FROM Auction WHERE auctionID=?', (new_id,)) == 'cancelled'
+        assert scalar('SELECT COUNT(*) FROM SaleOrder WHERE auctionID=?', (new_id,)) == 0
+        done('unbid auction cancellation persists without creating an order')
+
+        initial = request(rival, listing + '&refresh=1')
+        assert '£51.00' in initial and '<!doctype' not in initial
+        bid_token = csrf_token(request(buyer, listing), 'place_bid.php', 'csrf')
+        bid = {'auction_id': 1, 'amount': '66.00', 'csrf': bid_token}
+        request(guest, 'place_bid.php', bid, expected=403)
+        request(buyer, 'place_bid.php', bid | {'csrf': ''}, expected=403)
+        request(buyer, 'place_bid.php', {'auction_id': 1, 'amount[]': '66', 'csrf': bid_token}, expected=400)
+        for amount in ['hello', '-1.00', '66.001', '1e2']:
+            assert 'Enter a positive price with at most two decimal places.' in request(buyer, 'place_bid.php', bid | {'amount': amount})
+        assert 'Bid at least £52.00' in request(buyer, 'place_bid.php', bid | {'amount': '51.99'})
+        assert scalar('SELECT COUNT(*) FROM Bid WHERE auctionID=1') == 2
+        done('bid token, parameter types and monetary validation')
+        assert 'Your bid was placed.' in request(buyer, 'place_bid.php', bid)
+        changed = request(rival, listing + '&refresh=1')
+        assert '£66.00' in changed and 'Minimum £67.00' in changed
+        assert '£66.00' in request(buyer, 'mybids.php')
+        assert '£66.00' in request(seller, 'mylistings.php')
+        assert '£66.00' in request(guest, 'browse.php?order_by=pricehigh')
+        done('accepted bid, independent-session polling and consistent prices')
+
+        # Marking read must retain all notices/outbox rows and not affect another user.
+        notices_page = request(buyer, 'notifications.php')
+        notice_token = csrf_token(notices_page, 'notifications.php')
+        notice = {'action': 'mark_all_read', 'csrf_token': notice_token}
+        counts_before = (scalar('SELECT COUNT(*) FROM notifications'), scalar('SELECT COUNT(*) FROM email_outbox'))
+        assert scalar('SELECT COUNT(*) FROM notifications WHERE user_id=? AND read_at IS NULL', (buyer_id,)) > 0
+        rival_unread = scalar('SELECT COUNT(*) FROM notifications WHERE user_id=? AND read_at IS NULL', (rival_id,))
+        request(buyer, 'notifications.php', notice | {'csrf_token': ''}, expected=403)
+        request(buyer, 'notifications.php', notice | {'action': 'delete'}, expected=400)
+        read_page = request(buyer, 'notifications.php', notice)
+        assert 'Unread</span>' not in read_page
+        assert scalar('SELECT COUNT(*) FROM notifications WHERE user_id=? AND read_at IS NULL', (buyer_id,)) == 0
+        assert scalar('SELECT COUNT(*) FROM notifications WHERE user_id=? AND read_at IS NULL', (rival_id,)) == rival_unread
+        assert counts_before == (scalar('SELECT COUNT(*) FROM notifications'), scalar('SELECT COUNT(*) FROM email_outbox'))
+        done('mark-read token, validation, ownership and retained history/outbox')
+
+        db.execute("UPDATE Auction SET endsAt=datetime('now', '-1 minute') WHERE auctionID=1")
+        db.commit()
+        assert 'Sold to' in request(guest, listing + '&refresh=1')
+        assert 'You won!' in request(buyer, 'notifications.php')
+        assert 'Your auction City bicycle sold for £66.00' in request(seller, 'notifications.php')
+        assert 'You won!' not in request(rival, 'notifications.php')
+        assert 'This auction has ended.' in request(buyer, 'place_bid.php', bid | {'amount': '67.00'})
+        assert scalar('SELECT COUNT(*) FROM Bid WHERE auctionID=1') == 3
+        assert scalar('SELECT COUNT(*) FROM SaleOrder WHERE auctionID=1') == 1
+        done('expiry, sold outcome, private notifications and late-bid rejection')
+        assert 'City bicycle' in request(buyer, 'myorders.php')
+        assert 'City bicycle' in request(seller, 'myorders.php')
+        assert 'City bicycle' not in request(rival, 'myorders.php')
+        request(guest, listing + '&refresh=1')
+        assert scalar('SELECT COUNT(*) FROM SaleOrder WHERE auctionID=1') == 1
+        done('newly settled orders and repeat-settlement idempotency')
+
+        request(buyer, 'logout.php', expected=405)
+        request(buyer, 'logout.php', {'csrf_token': ''}, expected=403)
+        logout_token = csrf_token(request(buyer, 'myorders.php'), 'logout.php')
+        request(buyer, 'logout.php', {'csrf_token': logout_token})
+        request(buyer, 'myorders.php', expected=403)
+        request(buyer, 'place_bid.php', bid, expected=403)
+        assert not db.execute('PRAGMA foreign_key_check').fetchall()
+        done('logout token/method, session removal and final foreign-key integrity')
+    print(f'HTTP: {passed} scenario groups passed; no external email sent.')
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix="stage2-auction-test-") as temporary:
-        database = Path(temporary) / "demo.sqlite"
-        env = dict(os.environ, DB_DSN=f"sqlite:{database}")
-        subprocess.run([PHP, "bin/setup.php", "--demo"], cwd=ROOT, env=env, check=True)
+    with tempfile.TemporaryDirectory(prefix='stage2-auction-test-') as temporary:
+        database = Path(temporary) / 'demo.sqlite'
+        env = dict(os.environ, DB_DSN=f'sqlite:{database}', MAIL_TRANSPORT='log')
+        subprocess.run([PHP, 'bin/setup.php', '--demo'], cwd=ROOT, env=env, check=True)
         with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
+            probe.bind(('127.0.0.1', 0))
             port = probe.getsockname()[1]
-        address = f"127.0.0.1:{port}"
-        with (Path(temporary) / "server.log").open("w+") as log:
+        address = f'127.0.0.1:{port}'
+        with (Path(temporary) / 'server.log').open('w+') as log:
             server = subprocess.Popen(
-                [PHP, "-S", address, "-t", "stage2"], cwd=ROOT, env=env,
-                stdout=log, stderr=log,
+                [PHP, '-d', 'display_errors=0', '-d', 'log_errors=1', '-S', address, '-t', 'stage2'],
+                cwd=ROOT, env=env, stdout=log, stderr=log,
             )
             try:
                 for _ in range(50):
+                    if server.poll() is not None:
+                        log.seek(0)
+                        raise RuntimeError(log.read())
                     try:
-                        with socket.create_connection(("127.0.0.1", port), timeout=0.1):
+                        with socket.create_connection(('127.0.0.1', port), timeout=0.1):
                             break
                     except OSError:
-                        if server.poll() is not None:
-                            break
                         time.sleep(0.1)
                 else:
                     raise RuntimeError("PHP didn't start.")
-                if server.poll() is not None:
-                    log.seek(0)
-                    raise RuntimeError(log.read())
-                run(f"http://{address}", database)
+                run(f'http://{address}', database)
+                log.flush()
+                log.seek(0)
+                output = log.read()
+                assert not re.search(r'(?:PHP )?(?:Warning|Fatal error|Parse error|Deprecated):', output), output
+                print('PASS PHP server log has no warnings, deprecations or fatal errors')
+            except Exception:
+                log.seek(0)
+                print(log.read())
+                raise
             finally:
-                if server.poll() is None:
-                    server.terminate()
+                server.terminate()
                 server.wait(timeout=5)
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

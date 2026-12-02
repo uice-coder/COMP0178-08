@@ -2,7 +2,13 @@
   if(session_status()===PHP_SESSION_NONE){
     session_start();
   }
-
+if(
+  !isset($_SESSION['csrf_token']) ||
+  !is_string($_SESSION['csrf_token']) ||
+  strlen($_SESSION['csrf_token']) !== 64
+) {
+  $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
   // If user is not logged in or not a seller, they should not be able to
   // use this page.
 if (!isset($_SESSION['account_type']) || $_SESSION['account_type'] != 'seller') {
@@ -35,6 +41,7 @@ include_once("header.php");
       extremely low-priority / only done after all database functions are
       complete. -->
       <form method="post" action="create_auction_result.php">
+        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
         <div class="form-group row">
           <label for="auctionTitle" class="col-sm-2 col-form-label text-right">Title of auction</label>
           <div class="col-sm-10">
