@@ -71,7 +71,7 @@ def run(url, database):
         session = browser()
         initial = request(session, first_page)
         token = csrf_token(initial, 'login_result.php')
-        credentials = {'email': email, 'password': 'zimugao'}
+        credentials = {'email': email, 'password': 'DemoPass!2026'}
         request(session, 'login_result.php', credentials, expected=403)
         request(session, 'login_result.php', credentials | {'csrf_token[]': token}, expected=403)
         result = request(session, 'login_result.php', credentials | {'csrf_token': token})
@@ -81,10 +81,10 @@ def run(url, database):
         return session
 
     # A first-time visitor can log in from a page that already started its session.
-    buyer = login('buyer@qq.com', 'listing.php?item_id=1')
-    seller = login('seller@qq.com')
-    rival = login('rival@qq.com')
-    both = login('both@qq.com')
+    buyer = login('buyer@example.test', 'listing.php?item_id=1')
+    seller = login('seller@example.test')
+    rival = login('rival@example.test')
+    both = login('both@example.test')
     guest = browser()
     done('login CSRF rejection, token rotation, and direct-detail entry')
 
@@ -99,8 +99,8 @@ def run(url, database):
 
     with sqlite3.connect(database) as db:
         scalar = lambda sql, args=(): db.execute(sql, args).fetchone()[0]
-        buyer_id = scalar("SELECT userID FROM User WHERE email='buyer@qq.com'")
-        rival_id = scalar("SELECT userID FROM User WHERE email='rival@qq.com'")
+        buyer_id = scalar("SELECT userID FROM User WHERE email='buyer@example.test'")
+        rival_id = scalar("SELECT userID FROM User WHERE email='rival@example.test'")
         listing = 'listing.php?item_id=1'
         assert scalar('SELECT COUNT(*) FROM Bid WHERE auctionID=1') == 2
         assert 'action="place_bid.php"' not in request(seller, listing)

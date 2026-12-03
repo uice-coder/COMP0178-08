@@ -16,11 +16,12 @@ try {
     foreach(['Books','Electronics','Home & Garden','Sports','Collectibles'] as $name) $insert->execute([$name,'Browse '.$name.' auctions.']);
     if(in_array('--demo',$argv,true)) {
         $service=new AuctionService($db);
-        $password = bin2hex(random_bytes(16));
-        $seller=$service->register('Alex R','seller@qq.com',$password,'seller');
-        $buyer=$service->register('PixelFox B','buyer@qq.com',$password,'buyer');
-        $rival=$service->register('Tayor S','rival@qq.com',$password,'buyer');
-        $both=$service->register('OakAndVinyl C','both@qq.com',$password,'both');
+        // Shared password for the four local demo accounts; the same as the Stage 1 fixtures.
+        $password = 'DemoPass!2026';
+        $seller=$service->register('Alex R','seller@example.test',$password,'seller');
+        $buyer=$service->register('PixelFox B','buyer@example.test',$password,'buyer');
+        $rival=$service->register('Tayor S','rival@example.test',$password,'buyer');
+        $both=$service->register('OakAndVinyl C','both@example.test',$password,'both');
         $cats=[];foreach($service->categories() as $c) $cats[$c['name']]=$c['id'];
         $create=function($sellerId,$title,$description,$category,$start,$reserve,$days) use($service,$cats) {
             return $service->createAuction($sellerId,['title'=>$title,'description'=>$description,'item_condition'=>'Used — good','category_id'=>$cats[$category],'starting_price'=>$start,'reserve_price'=>$reserve,'bid_increment'=>'1.00','starts_at'=>gmdate('Y-m-d H:i:s',time()-86400),'ends_at'=>gmdate('Y-m-d H:i:s',time()+$days*86400)]);
@@ -46,13 +47,7 @@ try {
         // so the Recommended page shows category-based matches as well as shared-auction ones.
         $racket=$create($seller['id'],'Tennis racket','A lightly used graphite racket with a fresh grip and a padded cover.','Sports','18.00','22.00',3);
         $service->placeBid($both['id'],$racket,'18.00');
-        // The requested short password applies only to these local demo accounts.
-        $demoPassword = 'zimugao';
-        $updatePassword = $db->prepare('UPDATE `User` SET passwordHash = ? WHERE userID = ?');
-        foreach ([$seller, $buyer, $rival, $both] as $account) {
-            $updatePassword->execute([password_hash($demoPassword, PASSWORD_DEFAULT), $account['id']]);
-        }
-        echo "Demo accounts created: seller@qq.com, buyer@qq.com, rival@qq.com, both@qq.com.\n";
+        echo "Demo accounts created: seller@example.test, buyer@example.test, rival@example.test, both@example.test.\nDemo password: DemoPass!2026\n";
     }
     echo "Setup complete ($driver). Start: php -S 127.0.0.1:8080 -t stage2\n";
 } catch(Throwable $e) {fwrite(STDERR,'Setup failed: '.$e->getMessage()."\n");exit(1);}

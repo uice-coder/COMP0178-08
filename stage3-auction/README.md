@@ -42,21 +42,21 @@ If the group already has a database, compare it with `sql/schema.mysql.sql` firs
 
 ## Demo accounts and data
 
-The four demo accounts share the password `zimugao`.
+The four demo accounts share the password `DemoPass!2026`.
 
 | Email | Role |
 |---|---|
-| `seller@qq.com` | Seller |
-| `buyer@qq.com` | Buyer |
-| `rival@qq.com` | Buyer |
-| `both@qq.com` | Buyer and seller |
+| `seller@example.test` | Seller |
+| `buyer@example.test` | Buyer |
+| `rival@example.test` | Buyer |
+| `both@example.test` | Buyer and seller |
 
 What the demo data shows:
 
-- **Bidding:** `buyer@qq.com` and `rival@qq.com` can view **City bicycle** in two separate sessions. The highest bid starts at £51 and the lowest next bid is £52.
-- **Seller view:** `seller@qq.com` sees the highest bid and bid count under **My Listings**.
+- **Bidding:** `buyer@example.test` and `rival@example.test` can view **City bicycle** in two separate sessions. The highest bid starts at £51 and the lowest next bid is £52.
+- **Seller view:** `seller@example.test` sees the highest bid and bid count under **My Listings**.
 - **Outcomes:** **Completed demo: reading chair** shows a sale and its order. **Completed demo: antique print** shows an auction that ended with no bids.
-- **Watchlist:** `buyer@qq.com` watches **City bicycle** and **Compact film camera**. The listing page has an add/remove watchlist button.
+- **Watchlist:** `buyer@example.test` watches **City bicycle** and **Compact film camera**. The listing page has an add/remove watchlist button.
 - **Recommendations:** each buyer's **Recommended** page lists auctions that similar buyers are bidding on. A buyer is similar if they bid in the same category (1 point per shared category) or on the same auction (2 more points). **Tennis racket** is in the demo to show a category-only match.
 - **Notifications:** each account sees only its own notifications.
 
