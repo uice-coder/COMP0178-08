@@ -1,40 +1,85 @@
-# COMP0178 Stage 2 出价与结算
+# COMP0178-08 auction site (Stage 3)
 
-以小组 Stage 2 的 PHP 页面为底稿，接入小组 Stage 3 压缩包中的 `AuctionService.php`、数据库表结构和集成用例。金额与拍卖状态检查由 PHP 服务执行。结算将拍卖状态、订单和通知写入同一个事务。出价详情每五秒刷新，保留正在输入的金额。
+This folder holds the complete auction website. It builds on the group's Stage 2 PHP pages in `stage2/` and adds `src/AuctionService.php`, which carries the bidding, settlement, watchlist, notification and recommendation logic.
 
-## 本地演示
+- Money and auction-state checks are done by the PHP service, using whole pence.
+- Closing an auction writes the new status, the order and the notifications in one transaction.
+- The listing page refreshes the bid details every five seconds and keeps any amount the user is typing.
 
-使用 PHP 8.x，启用 PDO 和所选数据库的驱动。启用 `mbstring` 以运行完整服务和测试。只把 `stage2/` 配为网站目录。
+## Folder layout
+
+| Path | Contents |
+|---|---|
+| `stage2/` | The website pages. Serve only this folder. |
+| `src/` | `AuctionService.php` (database logic) and `Mailer.php` (email queue and SMTP). |
+| `sql/` | Matching MySQL and SQLite schemas. |
+| `bin/` | `setup.php`, `close-auctions.php`, `send-emails.php`. |
+| `tests/` | Integration, email-queue and website tests. |
+| `storage/` | The local SQLite database file. Git ignores it. |
+
+## Run the demo locally
+
+Requirements: PHP 8.x with PDO, the driver for the chosen database (`pdo_sqlite` or `pdo_mysql`) and `mbstring`.
+
+Run these from this folder:
 
 ```sh
 php bin/setup.php --demo
 php -S 127.0.0.1:8080 -t stage2
 ```
 
-默认使用项目下的 SQLite 文件。按课程环境使用 MySQL 或 MariaDB 时，将 `.env.example` 复制为项目根目录的 `.env`，将连接设到一个独立的空演示数据库，然后运行上面的命令。已有小组数据库请先核对 `sql/schema.mysql.sql`，尤其是 `Bid`、`SaleOrder`、`notifications` 和 `email_outbox`。初始化脚本只用于空库。提交前请移除本地配置和演示数据库。
+Then open `http://127.0.0.1:8080`.
 
-访问 `http://127.0.0.1:8080`。演示账号共用密码 `zimugao`。
+With no `.env` file the site uses SQLite and creates `storage/auction.sqlite`. That file is not in the repository, so everyone runs the setup command once after cloning. Setup only works on an empty database: it refuses to run if the tables already exist. To start again, delete `storage/auction.sqlite` and run it again.
 
-- 买家 `buyer@qq.com` 和 `rival@qq.com` 可在两个独立会话中查看 **City bicycle**。初始最高价 £51，最低下一口 £52。
-- 卖家 `seller@qq.com` 可在 **My Listings** 查看最高价与出价数。
-- **Completed demo: reading chair** 展示成交和订单。**Completed demo: antique print** 展示无人出价流拍。到期样例可以在卖家的 **My Listings** 中打开。
-- **Notifications** 显示各账号自己的站内通知。详情页和通知页访问时会触发到期结算。部署后如需无人访问时也结算，可定时运行 `php bin/close-auctions.php`。
-- 外部邮件需要 SMTP 配置和显式执行 `php bin/send-emails.php --send`。下列测试使用模拟发送器。
+### Using MySQL or MariaDB
 
-已从老师提供的原始模板补回网页引用的 Bootstrap 和自定义样式。登录弹窗沿用模板对 jQuery 的 CDN 引用。关注和推荐属于额外功能，详情页移除了没有后端的关注按钮。
+1. Create a separate, empty database for the demo.
+2. Copy `.env.example` from the repository root to `.env` in this folder, and set `DB_DSN`, `DB_USER` and `DB_PASSWORD`.
+3. Run the same two commands as above.
 
-## 与课件的对应
+If the group already has a database, compare it with `sql/schema.mysql.sql` first, especially `Bid`, `SaleOrder`, `notifications` and `email_outbox`. Do not submit the local `.env` file.
 
-| 课件 | 对应实现 |
+## Demo accounts and data
+
+The four demo accounts share the password `zimugao`.
+
+| Email | Role |
 |---|---|
-| 1b SQL，第 40–46、58–60 页 | 浏览和卖家列表通过 `LEFT JOIN` 与 `GROUP BY` / `MAX` / `COUNT` 得到每场的当前价和出价数，包括尚未收到任何出价的拍卖。 |
-| 1b SQL，第 73 页，及 Lab 3 的 InnoDB 小节 | MySQL 用事务和行锁协调出价与结算，确保最高价读取和写入按同一场拍卖串行执行。 |
-| 2 Database Design | 买家与拍卖通过 `Bid` 关联。订单指向获胜出价，并通过外键和唯一约束保证获胜出价属于本场拍卖、每场最多一条订单。 |
-| Lab 4，第 13–15 页 | 沿用 Stage 2 共用的 `db.php` 连接并由 PHP 处理表单，数据库操作使用 PDO 参数绑定。 |
+| `seller@qq.com` | Seller |
+| `buyer@qq.com` | Buyer |
+| `rival@qq.com` | Buyer |
+| `both@qq.com` | Buyer and seller |
 
-## 验证
+What the demo data shows:
 
-本次在 PHP 8.4.17 上实测，SQLite 集成 29/29、MySQL 8.0.44 集成 32/32、邮件队列 9/9，Stage 2 HTTP 测试通过。实时更新通过两个独立 HTTP 会话核对，浏览器画面和外部邮件送达未验证。
+- **Bidding:** `buyer@qq.com` and `rival@qq.com` can view **City bicycle** in two separate sessions. The highest bid starts at £51 and the lowest next bid is £52.
+- **Seller view:** `seller@qq.com` sees the highest bid and bid count under **My Listings**.
+- **Outcomes:** **Completed demo: reading chair** shows a sale and its order. **Completed demo: antique print** shows an auction that ended with no bids.
+- **Watchlist:** `buyer@qq.com` watches **City bicycle** and **Compact film camera**. The listing page has an add/remove watchlist button.
+- **Recommendations:** each buyer's **Recommended** page lists auctions that similar buyers are bidding on. A buyer is similar if they bid in the same category (1 point per shared category) or on the same auction (2 more points). **Tennis racket** is in the demo to show a category-only match.
+- **Notifications:** each account sees only its own notifications.
+
+## Closing auctions and sending email
+
+- Due auctions are settled when someone opens a listing, the orders page or the notifications page.
+- To settle auctions when nobody is visiting, run `php bin/close-auctions.php` on a schedule.
+- Emails are queued in the `email_outbox` table. Nothing is sent unless `MAIL_TRANSPORT=smtp` and the SMTP settings are in `.env`, and you run `php bin/send-emails.php --send`.
+
+## Front-end files
+
+`stage2/css/` and `stage2/js/` hold the Bootstrap 4.5 files and the custom stylesheet from the starter template. The login pop-up uses jQuery and Popper from the template's CDN links, so it needs an internet connection.
+
+## How the code relates to the lectures
+
+| Lecture material | Where it is used |
+|---|---|
+| 1b SQL, pp. 40–46 and 58–60 | Browse and the seller list use `LEFT JOIN` with `GROUP BY`, `MAX` and `COUNT` to get each auction's current price and bid count, including auctions with no bids. |
+| 1b SQL, p. 73, and the InnoDB section of Lab 3 | On MySQL, bidding and settlement use transactions and row locks, so reading the highest bid and writing a new one happen one at a time per auction. |
+| 2 Database Design | Buyers and auctions are linked through `Bid`. An order points to the winning bid; foreign keys and unique constraints ensure the winning bid belongs to that auction and each auction has at most one order. |
+| Lab 4, pp. 13–15 | All pages use the shared `db.php` connection and handle forms in PHP. Every query uses PDO bound parameters. |
+
+## Tests
 
 ```sh
 php tests/integration.php
@@ -42,9 +87,20 @@ php tests/mail_worker.php
 python3 tests/http_stage2.py
 ```
 
-HTTP 测试使用一个独立的临时 SQLite 文件和本机端口，覆盖有效出价、拒绝金额不足及非法输入、未登录、缺少提交令牌、到期后拒绝出价、另一个会话读取实时更新片段，以及买卖双方的结算通知。若 `php` 未加入命令路径，可以将 `PHP_BIN` 设为 MAMP 的 PHP 路径再运行 Python 测试。
+Last verified on 3 December 2026 with PHP 8.5.11:
 
-MySQL 集成用例只能对专用的、可清空的 `auction_eight_test` 数据库运行。该测试会清空此库中的表。
+| Suite | Result |
+|---|---|
+| Integration, SQLite | 30 of 30 pass |
+| Integration, MySQL 26.7.0 | 33 of 33 pass (adds three tests for simultaneous bids and settlement) |
+| Email queue (`mail_worker.php`) | 9 of 9 pass, using a simulated sender |
+| Website (`http_stage2.py`) | 21 of 21 scenario groups pass |
+
+Not verified: MariaDB (the XAMPP default), the pages in a real browser, and delivery of real email.
+
+The website test starts its own PHP server on a local port with a temporary SQLite file. It covers valid bids, rejected amounts and invalid input, guests, missing form tokens, late bids, live updates read from a second session, and the outcome notifications for buyer and seller. If `php` is not on the command path, set `PHP_BIN` to the PHP binary (for example MAMP's) before running it.
+
+The MySQL integration run empties every table in its database, so it refuses any database name other than `auction_eight_test`:
 
 ```sh
 TEST_DSN='mysql:host=127.0.0.1;port=3306;dbname=auction_eight_test;charset=utf8mb4' \
