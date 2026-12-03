@@ -116,7 +116,7 @@
      retrieve data from the database. (If there is no form data entered,
      decide on appropriate default value/default query to make. */
   //Default: show auctions that are open and have not ended
-  $where=" WHERE status='open' AND endsAt>NOW()";
+  $where=" WHERE status='open' AND endsAt>CURRENT_TIMESTAMP";
   $params=[];
 
   if($keyword!==""){

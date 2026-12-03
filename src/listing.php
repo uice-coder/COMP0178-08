@@ -89,16 +89,8 @@
      <p>Auction ends <?php echo(date_format($end_time, 'j M H:i') . $time_remaining) ?></p>  
      <p class="lead">Current bid: £<?php echo(number_format($current_price, 2)) ?></p>
 
-    <!-- Bidding form -->
-    <form method="POST" action="place_bid.php">
-      <div class="input-group">
-        <div class="input-group-prepend">
-          <span class="input-group-text">£</span>
-        </div>
-	    <input type="number" class="form-control" id="bid">
-      </div>
-      <button type="submit" class="btn btn-primary form-control">Place bid</button>
-    </form>
+    <!-- Bidding is added in the Stage 3 site (stage3-auction/) -->
+    <p class="text-muted">Bidding is not available in this stage.</p>
 <?php endif ?>
 
   
