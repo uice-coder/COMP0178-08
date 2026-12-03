@@ -1,5 +1,7 @@
 .env
 storage/*
 !storage/.gitkeep
+stage3-auction/storage/*
+!stage3-auction/storage/.gitkeep
 .DS_Store
 output/
