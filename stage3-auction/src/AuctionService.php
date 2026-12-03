@@ -245,22 +245,39 @@ final class AuctionService {
     public function markRead(int $userId): void { $this->requireUser($userId);$this->run('UPDATE notifications SET read_at=? WHERE user_id=? AND read_at IS NULL',[$this->now(),$userId]); }
     public function emails(int $userId): array { $this->requireUser($userId);return $this->all('SELECT e.id,e.subject,e.body,e.status,e.attempts,e.created_at,e.sent_at FROM email_outbox e JOIN notifications n ON n.id=e.notification_id WHERE n.user_id=? ORDER BY e.id DESC',[$userId]); }
     public function recommendations(int $userId): array {
-        // User-based implicit collaborative filtering. Count common auctions with peers,
-        // then score unseen candidates by the sum of peer-overlap weights.
-        $this->requireUser($userId);
-        $own=array_map('intval',array_column($this->all('SELECT DISTINCT auctionID AS auction_id FROM Bid WHERE buyerID=?',[$userId]),'auction_id'));
-        if(!$own) return [];
-        $overlap=$this->all('SELECT peer.buyerID AS buyer_id,COUNT(DISTINCT peer.auctionID) AS overlap_count FROM Bid peer JOIN Bid own ON own.auctionID=peer.auctionID WHERE own.buyerID=? AND peer.buyerID<>? GROUP BY peer.buyerID',[$userId,$userId]);
-        $scores=[];
-        foreach($overlap as $p) {
-            foreach($this->all('SELECT DISTINCT auctionID AS auction_id FROM Bid WHERE buyerID=?',[$p['buyer_id']]) as $r) {
-                $id=(int)$r['auction_id']; if(!in_array($id,$own,true)) $scores[$id]=($scores[$id]??0)+(int)$p['overlap_count'];
-            }
-        }
+        // Collaborative filtering in one query ("the sorts of things similar buyers are currently bidding on").
+        // peer: every other buyer who has bid in a category this buyer has bid in. Similarity is
+        //       1 per shared category plus 2 more per auction that both buyers bid on.
+        // Candidates are the auctions those peers have bid on that are still running, are not this
+        // user's own listings and have no bid from this user. Score = sum of the peers' similarity.
+        $this->requireUser($userId);$now=$this->now();
+        $ranked=$this->all("SELECT a.auctionID AS auction_id,SUM(peer.similarity) AS score
+            FROM (
+                SELECT theirs.buyerID AS buyer_id,
+                    COUNT(DISTINCT theirAuction.categoryID)
+                    + 2*COUNT(DISTINCT CASE WHEN theirs.auctionID=mine.auctionID THEN theirs.auctionID END) AS similarity
+                FROM Bid mine
+                JOIN Auction myAuction ON myAuction.auctionID=mine.auctionID
+                JOIN Auction theirAuction ON theirAuction.categoryID=myAuction.categoryID
+                JOIN Bid theirs ON theirs.auctionID=theirAuction.auctionID
+                WHERE mine.buyerID=? AND theirs.buyerID<>?
+                GROUP BY theirs.buyerID
+            ) peer
+            JOIN (SELECT DISTINCT buyerID,auctionID FROM Bid) peerBid ON peerBid.buyerID=peer.buyer_id
+            JOIN Auction a ON a.auctionID=peerBid.auctionID
+            WHERE a.status='open' AND a.startsAt<=? AND a.endsAt>? AND a.sellerID<>?
+                AND NOT EXISTS (SELECT 1 FROM Bid already WHERE already.auctionID=a.auctionID AND already.buyerID=?)
+            GROUP BY a.auctionID,a.endsAt
+            ORDER BY score DESC,a.endsAt ASC,a.auctionID ASC
+            LIMIT 6",[$userId,$userId,$now,$now,$userId,$userId]);
+        if(!$ranked) return [];
+        // Load the display details (current price, bid count, seller) for the ranked auctions.
+        $ids=array_map(fn($r)=>(int)$r['auction_id'],$ranked);
+        $details=[];
+        foreach($this->all($this->baseSql().' WHERE a.auctionID IN ('.implode(',',array_fill(0,count($ids),'?')).')',$ids) as $row) { $row=$this->enrich($row);$details[$row['id']]=$row; }
         $rows=[];
-        foreach($this->browse(['status'=>'open']) as $a) if(isset($scores[$a['id']]) && $a['seller_id']!==$userId && $a['starts_at']<=$this->now() && $a['ends_at']>$this->now()) { $a['score']=$scores[$a['id']];$rows[]=$a; }
-        usort($rows,fn($a,$b)=>($b['score']<=>$a['score'])?:($a['id']<=>$b['id']));
-        return array_slice($rows,0,6);
+        foreach($ranked as $r) { $a=$details[(int)$r['auction_id']];$a['score']=(int)$r['score'];$rows[]=$a; }
+        return $rows;
     }
     public function dashboard(int $userId): array {
         $this->requireUser($userId);$rows=$this->browse(['status'=>'all','sort'=>'newest']);

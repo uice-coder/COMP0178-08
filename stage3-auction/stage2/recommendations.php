@@ -41,7 +41,7 @@ require_once __DIR__.'/header.php';
 <main class="container mt-4">
     <h1>Recommended auctions</h1>
     <p>
-        Recommendations are based on shared bidding history with other buyers. New buyers may not have recommendations yet.
+        These are auctions that other buyers are currently bidding on, where those buyers have bid on the same auctions or the same categories as you. New buyers may not have recommendations yet.
     </p>
     <?php if (empty($recommendations)): ?>
         <p>No recommendations available at this time.</p>

@@ -310,6 +310,29 @@ run_test('collaborative recommendations follow overlapping bidder history',funct
     check(in_array($candidate,$ids,true),'No collaborative candidate from overlapping bidder history');
     check(!in_array($shared,$ids,true),'Already-bid auction recommended');
 });
+run_test('recommendations match peers by category, rank shared auctions higher and skip unrelated buyers',function()use($service,$pdo,$sellerId){
+    $cat=function(string $name)use($pdo):int{$pdo->prepare('INSERT INTO Category(name,description) VALUES(?,?)')->execute([$name,'Recommendation check']);return (int)$pdo->lastInsertId();};
+    $hobby=$cat('Rec hobby');$garden=$cat('Rec garden');$music=$cat('Rec music');
+    $person=fn(string $tag)=>(int)$service->register('Rec',$tag.'@example.test','RecCheckPass!2026','buyer',$tag)['id'];
+    $me=$person('me');$categoryPeer=$person('categorypeer');$auctionPeer=$person('auctionpeer');$stranger=$person('stranger');
+    $list=fn(int $category,string $title)=>$service->createAuction($sellerId,auction_data($category,['title'=>$title]));
+    $mine=$list($hobby,'Rec mine');$sameSort=$list($hobby,'Rec same sort');$peerOther=$list($garden,'Rec peer other');
+    $strong=$list($music,'Rec strong peer pick');$unrelated=$list($garden,'Rec unrelated');
+    $service->placeBid($me,$mine,'10.00');
+    // Shares only the category with $me: bids on a different hobby auction and on a garden auction.
+    $service->placeBid($categoryPeer,$sameSort,'10.00');$service->placeBid($categoryPeer,$peerOther,'10.00');
+    // Shares the exact auction with $me, so this peer's other pick must rank first.
+    $service->placeBid($auctionPeer,$mine,'11.00');$service->placeBid($auctionPeer,$strong,'10.00');
+    // Bids only in a category $me never touched: not a peer.
+    $service->placeBid($stranger,$unrelated,'10.00');
+    $recs=$service->recommendations($me);$ids=array_map(fn($r)=>(int)$r['id'],$recs);
+    check($ids===[$strong,$sameSort,$peerOther],'Unexpected recommendation order: '.json_encode($ids));
+    check(array_map(fn($r)=>$r['score'],$recs)===[3,1,1],'Unexpected similarity scores');
+    check(!in_array($unrelated,$ids,true),'Auction from an unrelated buyer recommended');
+    check(!in_array($mine,$ids,true),'Already-bid auction recommended');
+    $pdo->prepare("UPDATE Auction SET status='cancelled' WHERE auctionID=?")->execute([$strong]);
+    check(!in_array($strong,array_map(fn($r)=>(int)$r['id'],$service->recommendations($me)),true),'Closed auction recommended');
+});
 run_test('notification and email lists remain scoped to the recipient',function()use($service,$buyerId,$buyer2Id,$bothId,$sellerId,$category){
     $marker='Private watch notification 72851';
     $id=$service->createAuction($sellerId,auction_data($category,['title'=>$marker]));

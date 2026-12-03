@@ -42,6 +42,10 @@ try {
         $stmt=$db->prepare('UPDATE Auction SET startsAt=?,endsAt=? WHERE auctionID=?');
         foreach([$expired,$unsold] as $id) $stmt->execute([gmdate('Y-m-d H:i:s',time()-172800),gmdate('Y-m-d H:i:s',time()-60),$id]);
         $service->settleDue();
+        // A second Sports listing: this bidder shares a category, not an auction, with the bicycle bidders,
+        // so the Recommended page shows category-based matches as well as shared-auction ones.
+        $racket=$create($seller['id'],'Tennis racket','A lightly used graphite racket with a fresh grip and a padded cover.','Sports','18.00','22.00',3);
+        $service->placeBid($both['id'],$racket,'18.00');
         // The requested short password applies only to these local demo accounts.
         $demoPassword = 'zimugao';
         $updatePassword = $db->prepare('UPDATE `User` SET passwordHash = ? WHERE userID = ?');
