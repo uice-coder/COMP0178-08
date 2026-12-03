@@ -1,9 +1,6 @@
 <?php
 
-// TODO: Extract $_POST variables, check they're OK, and attempt to login.
-// Notify user of success/failure and redirect/give navigation options.
-
-// For now, I will just set session variables and redirect.
+// Check the submitted email and password, start the session and redirect.
 
 session_start();
 require_once __DIR__."/db.php";

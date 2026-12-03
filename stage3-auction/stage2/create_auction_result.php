@@ -14,9 +14,6 @@ if($_SERVER["REQUEST_METHOD"]!=="POST"){
 }
 // This function takes the form data and adds the new auction to the database.
 
-/* TODO #1: Connect to MySQL database (perhaps by requiring a file that
-            already does this). */
-
 $submitted_token=$_POST["csrf_token"]?? null;
 $session_token=$_SESSION["csrf_token"]?? null;
 
@@ -30,11 +27,7 @@ try{
     $pdo=connect_db();
     $sellerID=$_SESSION["userID"];
 
-/* TODO #2: Extract form data into variables. Because the form was a 'post'
-            form, its data can be accessed via $POST['auctionTitle'], 
-            $POST['auctionDetails'], etc. Perform checking on the data to
-            make sure it can be inserted into the database. If there is an
-            issue, give some semi-helpful feedback to user. */
+// Read the form fields and validate them before anything is written.
 
     $title=trim($_POST["auctionTitle"]??"");
     $description=trim($_POST["auctionDetails"]??"");
@@ -105,8 +98,7 @@ try{
     $endsAt=$end->format("Y-m-d H:i:s");
 
     $itemCondition=$itemCondition===""?null:$itemCondition;
-/* TODO #3: If everything looks good, make the appropriate call to insert
-            data into the database. */
+    // All checks passed: insert the auction.
     $stmt=$pdo->prepare(
         "INSERT INTO Auction
         (sellerID,categoryID,title,description,itemCondition,

@@ -9,7 +9,7 @@
   $categories=$cat_stmt->fetchAll(PDO::FETCH_ASSOC);
 
   if (!isset($_GET['keyword'])) {
-    // TODO: Define behavior if a keyword has not been specified.
+    // no keyword given: search everything
       $keyword="";
   }
   else {
@@ -17,7 +17,7 @@
   }
 
   if (!isset($_GET['cat'])) {
-    // TODO: Define behavior if a category has not been specified.
+    // no category given: show all categories
     $category="all";
   }
   else {
@@ -25,7 +25,7 @@
   }
   
   if (!isset($_GET['order_by'])) {
-    // TODO: Define behavior if an order_by value has not been specified.
+    // no ordering given: cheapest first
     $ordering="pricelow";
   }
   else {
@@ -112,9 +112,7 @@
 </div>
 
 <?php
-  /* TODO: Use above values to construct a query. Use this query to 
-     retrieve data from the database. (If there is no form data entered,
-     decide on appropriate default value/default query to make. */
+  // Build the search query from the keyword, category and ordering above.
   //Default: show auctions that are open and have not ended
   $where=" WHERE status='open' AND endsAt>CURRENT_TIMESTAMP";
   $params=[];
@@ -153,7 +151,7 @@
 
   /* For the purposes of pagination, it would also be helpful to know the
      total number of results that satisfy the above query */
-  $num_results = (int)$count_stmt->fetchColumn(); // TODO: Calculate me for real
+  $num_results = (int)$count_stmt->fetchColumn();
   $results_per_page = 10;
   $max_page = max(1, ceil($num_results / $results_per_page));
 
@@ -175,15 +173,10 @@
 
 <div class="container mt-5">
 
-<!-- TODO: If result set is empty, print an informative message. Otherwise... -->
-
 <?php if($num_results==0): ?><p>No auctions found matching your search.</p>
 
 <?php else: ?>
 <ul class="list-group">
-
-<!-- TODO: Use a while loop to print a list item for each auction listing
-     retrieved from the query -->
 
 <?php
   //display the auctions retrieved form the database

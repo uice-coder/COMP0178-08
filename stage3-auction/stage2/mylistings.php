@@ -26,9 +26,7 @@
   // the shared "utilities.php" where they can be shared by multiple files.
   
   
-  // (checked above) TODO: Check user's credentials (cookie/session).
-  
-  // TODO: Perform a query to pull up their auctions.
+  // Load this seller's auctions.
   $seller_id=$_SESSION["userID"];
 
   $stmt=$pdo->prepare(
@@ -44,7 +42,7 @@
 
   $stmt->execute(["sellerID"=>$seller_id]);
   
-  // TODO: Loop through results and print them out as list items.
+  // Print each auction as a list item, or a notice if there are none.
   $auction=$stmt->fetch(PDO::FETCH_ASSOC);
 
   if(!$auction){

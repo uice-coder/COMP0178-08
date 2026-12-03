@@ -11,7 +11,7 @@
     exit("Invalid auction ID.");
   }
 
-  // TODO: Use item_id to make a query to the database.
+  // Load the auction by its ID.
   $stmt=$pdo->prepare("SELECT * FROM Auction WHERE auctionID=?");
   $stmt->execute([$item_id]);
 
@@ -28,10 +28,6 @@
   $end_time = new DateTime($auction["endsAt"]);
   $status=$auction["status"];
 
-  // TODO: Note: Auctions that have ended may pull a different set of data,
-  //       like whether the auction ended in a sale or was cancelled due
-  //       to lack of high-enough bids. Or maybe not.
-  
   // Calculate time to auction end:
   $now = new DateTime();
   
@@ -40,9 +36,7 @@
     $time_remaining = ' (in ' . display_time_remaining($time_to_end) . ')';
   }
   
-  // TODO: If the user has a session, use it to make a query to the database
-  //       to determine if the user is already watching this item.
-  //       For now, this is hardcoded.
+  // The watchlist is added in the Stage 3 site, so nothing is watched in this stage.
   $has_session = isset($_SESSION["userID"]);
   $watching = false;
   ?>
@@ -83,7 +77,6 @@
 
 <?php if ($now >= $end_time): ?>
      <p>This auction ended <?php echo(date_format($end_time, 'j M H:i')) ?></p>
-     <!-- TODO: Print the result of the auction here? -->
      <p>Auction status: <?php echo htmlspecialchars($status, ENT_QUOTES,'UTF-8'); ?></p>
 <?php else: ?>
      <p>Auction ends <?php echo(date_format($end_time, 'j M H:i') . $time_remaining) ?></p>  
