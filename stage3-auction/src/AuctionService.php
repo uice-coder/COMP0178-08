@@ -1,5 +1,5 @@
 <?php
-// AI-assisted implementation. Business rules are documented in docs/design-report.md.
+// AI-assisted implementation of the auction rules: accounts, listings, bids, settlement, notifications and recommendations.
 declare(strict_types=1);
 final class AuctionService {
     public function __construct(private PDO $db) {}
