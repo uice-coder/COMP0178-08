@@ -40,6 +40,14 @@ With no `.env` file the site uses SQLite and creates `storage/auction.sqlite`. T
 
 If the group already has a database, compare it with `sql/schema.mysql.sql` first, especially `Bid`, `SaleOrder`, `notifications` and `email_outbox`. Do not submit the local `.env` file.
 
+### Running under XAMPP or MAMP
+
+1. Copy this whole `stage3-auction` folder into the server's `htdocs` folder.
+2. Set up MySQL or MariaDB as above, then run `php bin/setup.php --demo` from the copied folder. If `php` is not on the command path, use the `php` that comes with XAMPP or MAMP.
+3. Open `http://localhost/stage3-auction/stage2/`. MAMP's default address is `http://localhost:8888/stage3-auction/stage2/`.
+
+Two `.htaccess` files keep the rest of the folder private. The one in this folder blocks browser access to everything, and `stage2/.htaccess` allows it again for the website pages. Without them a browser could download `.env` and run the scripts in `bin/` and `tests/`. They need Apache 2.4 with `AllowOverride All`, the usual XAMPP and MAMP setting. To check they are working, open `http://localhost/stage3-auction/.env`: it must show "Forbidden". The built-in PHP server ignores these files.
+
 ## Demo accounts and data
 
 The four demo accounts share the password `DemoPass!2026`.
@@ -114,7 +122,7 @@ php tests/mail_worker.php
 python3 tests/http_stage2.py
 ```
 
-Last verified on 3 December 2026 with PHP 8.5.11:
+Last verified on 4 December 2026 with PHP 8.5.11:
 
 | Suite | Result |
 |---|---|
@@ -122,8 +130,10 @@ Last verified on 3 December 2026 with PHP 8.5.11:
 | Integration, MySQL 26.7.0 | 33 of 33 pass (adds three tests for simultaneous bids and settlement) |
 | Email queue (`mail_worker.php`) | 9 of 9 pass, using a simulated sender |
 | Website (`http_stage2.py`) | 21 of 21 scenario groups pass |
+| Apache 2.4.67 (PHP through PHP-FPM) with MySQL, folder placed under the web root | Every page loads for a guest and the four demo accounts; everything outside `stage2/` returns 403 |
+| Real browser | The login pop-up opens, and a bid placed in a second session appears on the listing page without a reload |
 
-Not verified: MariaDB (the XAMPP default), the pages in a real browser, and delivery of real email.
+Not verified: MariaDB (the XAMPP default), XAMPP's and MAMP's own Apache and PHP builds, and delivery of real email.
 
 The website test starts its own PHP server on a local port with a temporary SQLite file. It covers valid bids, rejected amounts and invalid input, guests, missing form tokens, late bids, live updates read from a second session, and the outcome notifications for buyer and seller. If `php` is not on the command path, set `PHP_BIN` to the PHP binary (for example MAMP's) before running it.
 

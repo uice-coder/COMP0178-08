@@ -1,0 +1,5 @@
+# Apache (XAMPP or MAMP): block browser access to everything in this folder.
+# Only stage2/ is the website; its own .htaccess allows access again.
+# This keeps .env, bin/, sql/, src/, storage/ and tests/ private when the
+# whole folder is copied into htdocs.
+Require all denied

@@ -1,0 +1,2 @@
+# Apache (XAMPP or MAMP): this folder is the website, so allow browser access.
+Require all granted
