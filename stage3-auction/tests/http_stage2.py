@@ -108,11 +108,31 @@ def run(url, database):
         guest_fragment = request(guest, listing + '&refresh=1')
         assert 'action="watchlist_action.php"' not in guest_fragment
         assert 'action="cancel_auction.php"' not in guest_fragment
-        assert '$_SESSION' not in guest_fragment
+        assert '$_SESSION' not in guest_fragment and 'Condition:' not in guest_fragment
+        assert '<strong>Condition:</strong> Used — good' in request(guest, listing)
         done('detail form permissions and clean polling fragment')
 
+        # The demo has 13 running auctions: ten on the first Browse page and three on the second.
+        first_page = request(guest, 'browse.php')
+        second_page = request(guest, 'browse.php?page=2')
+        assert first_page.count('<li class="list-group-item') == 10 and 'page=2' in first_page
+        assert second_page.count('<li class="list-group-item') == 3
+        assert 'Completed demo' not in first_page + second_page and 'Cancelled demo' not in first_page + second_page
+        for category_id in range(1, 6):
+            assert request(guest, f'browse.php?cat={category_id}').count('<li class="list-group-item') >= 2, category_id
+        done('demo data fills two Browse pages and gives every category at least two auctions')
+        buyer_bids = request(buyer, 'mybids.php')
+        assert buyer_bids.count('>Winning<') == 1 and buyer_bids.count('>Outbid<') == 2
+        assert buyer_bids.count('>Won<') == 1 and buyer_bids.count('>Not sold<') == 1
+        assert 'Bid £47.00 or more to lead.' in buyer_bids  # Mechanical keyboard, highest bid £46
+        assert '>Lost<' in request(both, 'mybids.php')  # desk organiser
+        assert '>Completed<' in request(rival, 'myorders.php') and '>Awaiting payment<' in request(buyer, 'myorders.php')
+        done('demo data shows every bid standing and both order states')
+
         recommendation = request(buyer, 'recommendations.php')
-        assert 'Compact film camera' in recommendation
+        assert 'Compact film camera' in recommendation and 'Noise-cancelling headphones' in recommendation
+        # The racket is a category-only match. The keyboard is left out because the buyer has bid on it.
+        assert 'Tennis racket' in recommendation and 'Mechanical keyboard' not in recommendation
         request(seller, 'recommendations.php', expected=403)
         done('collaborative recommendation rendering and seller restriction')
 
@@ -170,7 +190,7 @@ def run(url, database):
         create_token = csrf_token(request(seller, 'create_auction.php'), 'create_auction_result.php')
         item_title = '<b>HTTP listing</b>'
         create = {'auctionTitle': item_title, 'auctionDetails': "A listing with <script>alert('x')</script> in the description.",
-                  'auctionCondition': 'Used', 'auctionCategory': 1, 'auctionStartPrice': '10.00',
+                  'auctionCondition': '<i>Used</i>', 'auctionCategory': 1, 'auctionStartPrice': '10.00',
                   'auctionBidIncrement': '1.00', 'auctionReservePrice': '',
                   'auctionEndDate': time.strftime('%Y-%m-%dT%H:%M', time.gmtime(time.time() + 3600))}
         auctions_before = scalar('SELECT COUNT(*) FROM Auction')
@@ -184,6 +204,9 @@ def run(url, database):
             assert '&lt;b&gt;HTTP listing&lt;/b&gt;' in page
             assert '<b>HTTP listing</b>' not in page
             assert "<script>alert('x')</script>" not in page
+        detail = request(guest, f'listing.php?item_id={new_id}')
+        assert '<strong>Condition:</strong> &lt;i&gt;Used&lt;/i&gt;' in detail and '<i>Used</i>' not in detail
+        assert '<strong>Condition:</strong> Used — like new' in request(guest, 'listing.php?item_id=9')  # demo keyboard
         done('stored HTML is escaped in browse, seller list and detail')
         seller_list = request(seller, 'mylistings.php')
         assert 'Highest bid is below the reserve of £65.00.' in seller_list  # City bicycle, highest bid £51
@@ -191,8 +214,12 @@ def run(url, database):
         assert 'No bids yet.' in seller_list  # Database book collection
         assert '>Sold</span> To PixelFox B for £35.00. Payment awaited.' in seller_list
         assert '>Not sold</span> No bids.' in seller_list and '>Cancelled<' not in seller_list
+        assert 'To Taylor S for £24.00. Payment received.' in seller_list  # desk organiser, already paid
+        assert 'The highest bid of £45.00 was below the reserve of £60.00.' in seller_list  # record player
+        assert 'Reserve of £45.00 met.' in seller_list  # Mechanical keyboard, highest bid £46
         both_list = request(both, 'mylistings.php')
         assert 'Reserve of £15.00 met.' in both_list and 'City bicycle' not in both_list
+        assert '>Cancelled<' in both_list  # camping stove
         assert 'My listings' not in request(buyer, 'mylistings.php')
         done('seller list shows running, sold and unsold outcomes for the seller\'s own auctions only')
 
@@ -215,9 +242,11 @@ def run(url, database):
         # A listing whose only bid stays under its reserve must end as not sold.
         reserve_title = 'HTTP reserve listing'
         assert 'Auction successfully created!' in request(seller, 'create_auction_result.php', create | {
-            'csrf_token': create_token, 'auctionTitle': reserve_title, 'auctionReservePrice': '50.00'})
+            'csrf_token': create_token, 'auctionTitle': reserve_title, 'auctionReservePrice': '50.00', 'auctionCondition': ''})
         reserve_id = scalar('SELECT auctionID FROM Auction WHERE title=?', (reserve_title,))
         reserve_page = request(rival, f'listing.php?item_id={reserve_id}')
+        assert scalar('SELECT itemCondition IS NULL FROM Auction WHERE auctionID=?', (reserve_id,)) == 1
+        assert 'Condition:' not in reserve_page
         low_bid = {'auction_id': reserve_id, 'amount': '10.00', 'csrf': csrf_token(reserve_page, 'place_bid.php', 'csrf')}
         assert 'Your bid was placed.' in request(rival, 'place_bid.php', low_bid)
         assert 'Highest bid is below the reserve of £50.00.' in request(seller, 'mylistings.php')
@@ -273,9 +302,9 @@ def run(url, database):
         db.execute("UPDATE Auction SET endsAt=datetime('now', '-1 minute') WHERE auctionID=1")
         db.commit()
         assert 'Sold to' in request(guest, listing + '&refresh=1')
-        assert 'You won!' in request(buyer, 'notifications.php')
+        assert 'You won! City bicycle sold for £66.00.' in request(buyer, 'notifications.php')
         assert 'Your auction City bicycle sold for £66.00' in request(seller, 'notifications.php')
-        assert 'You won!' not in request(rival, 'notifications.php')
+        assert 'You won! City bicycle' not in request(rival, 'notifications.php')
         assert 'This auction has ended.' in request(buyer, 'place_bid.php', bid | {'amount': '67.00'})
         assert scalar('SELECT COUNT(*) FROM Bid WHERE auctionID=1') == 3
         assert scalar('SELECT COUNT(*) FROM SaleOrder WHERE auctionID=1') == 1
@@ -313,11 +342,11 @@ def run(url, database):
         confirmed = request(seller, 'myorders.php', paid)
         assert 'Order marked as paid.' in confirmed and confirmed.count('Mark as paid') == 1 and '>Completed<' in confirmed
         assert scalar('SELECT status FROM SaleOrder WHERE auctionID=1') == 'completed'
-        assert scalar('SELECT status FROM SaleOrder WHERE auctionID<>1') == 'awaiting_payment'
+        assert scalar('SELECT status FROM SaleOrder WHERE auctionID=6') == 'awaiting_payment'
         assert 'already completed' in request(seller, 'myorders.php', paid, expected=422)
         assert '>Completed<' in request(buyer, 'myorders.php')
         assert 'The seller confirmed your payment of £66.00 for City bicycle' in request(buyer, 'notifications.php')
-        assert 'confirmed your payment' not in request(rival, 'notifications.php')
+        assert 'confirmed your payment of £66.00 for City bicycle' not in request(rival, 'notifications.php')
         seller_list = request(seller, 'mylistings.php')
         assert 'To PixelFox B for £66.00. Payment received.' in seller_list and 'To PixelFox B for £35.00. Payment awaited.' in seller_list
         done('seller marks an order paid once; buyer sees it completed and is notified')

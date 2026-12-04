@@ -23,8 +23,9 @@ try {
         $rival=$service->register('Taylor S','rival@example.test',$password,'buyer');
         $both=$service->register('OakAndVinyl C','both@example.test',$password,'both');
         $cats=[];foreach($service->categories() as $c) $cats[$c['name']]=$c['id'];
-        $create=function($sellerId,$title,$description,$category,$start,$reserve,$days) use($service,$cats) {
-            return $service->createAuction($sellerId,['title'=>$title,'description'=>$description,'item_condition'=>'Used — good','category_id'=>$cats[$category],'starting_price'=>$start,'reserve_price'=>$reserve,'bid_increment'=>'1.00','starts_at'=>gmdate('Y-m-d H:i:s',time()-86400),'ends_at'=>gmdate('Y-m-d H:i:s',time()+$days*86400)]);
+        // $extra can replace the default item condition or bid increment for one auction.
+        $create=function($sellerId,$title,$description,$category,$start,$reserve,$days,$extra=[]) use($service,$cats) {
+            return $service->createAuction($sellerId,array_replace(['title'=>$title,'description'=>$description,'item_condition'=>'Used — good','category_id'=>$cats[$category],'starting_price'=>$start,'reserve_price'=>$reserve,'bid_increment'=>'1.00','starts_at'=>gmdate('Y-m-d H:i:s',time()-86400),'ends_at'=>gmdate('Y-m-d H:i:s',time()+$days*86400)],$extra));
         };
         $bike=$create($seller['id'],'City bicycle','A reliable everyday bicycle, recently serviced. Collection arranged with the seller.','Sports','50.00','65.00',2);
         $camera=$create($seller['id'],'Compact film camera','A classic compact camera with working shutter and a clean lens. Film not included.','Electronics','25.00','30.00',3);
@@ -47,6 +48,36 @@ try {
         // so the Recommended page shows category-based matches as well as shared-auction ones.
         $racket=$create($seller['id'],'Tennis racket','A lightly used graphite racket with a fresh grip and a padded cover.','Sports','18.00','22.00',3);
         $service->placeBid($both['id'],$racket,'18.00');
+
+        // More running auctions: with these, every category has at least two and Browse needs a second page.
+        $keyboard=$create($seller['id'],'Mechanical keyboard','A full-size keyboard with tactile switches. All keys tested; cable included.','Electronics','35.00','45.00',6,['item_condition'=>'Used — like new']);
+        $headphones=$create($both['id'],'Noise-cancelling headphones','Over-ear headphones with a carry case. Battery holds a full day of use.','Electronics','40.00','',2,['bid_increment'=>'5.00']);
+        $cookbooks=$create($both['id'],'Vegetarian cookbook set','Four cookbooks with a few marked pages. No reserve on this one.','Books','9.50','',7,['item_condition'=>'Used — fair']);
+        $shoes=$create($both['id'],'Trail running shoes, size 9','Worn once on a short run. Sold with the original box.','Sports','22.00','30.00',5,['item_condition'=>'New']);
+        $boardgame=$create($seller['id'],'Vintage strategy board game','All pieces counted and present. The box shows some shelf wear.','Collectibles','14.00','20.00',4);
+        $tools=$create($seller['id'],'Garden hand tool set','A trowel, fork and pruning shears with ash handles, cleaned and oiled.','Home & Garden','28.00','35.00',6);
+        $paperbacks=$create($seller['id'],'Science fiction paperbacks','Ten paperbacks from one shelf. Spines creased; all pages intact.','Books','11.00','',3,['item_condition'=>'Used — fair']);
+        // Watchers are added before the bids, so they receive the bid notifications.
+        $service->watch($rival['id'],$keyboard);
+        $service->watch($rival['id'],$vinyl);
+        $service->watch($both['id'],$camera);
+        // A bidding contest on the keyboard: four bids, two buyers, ending above the reserve.
+        $service->placeBid($buyer['id'],$keyboard,'35.00');
+        $service->placeBid($rival['id'],$keyboard,'37.00');
+        $service->placeBid($buyer['id'],$keyboard,'40.00');
+        $service->placeBid($rival['id'],$keyboard,'46.00');
+        $service->placeBid($rival['id'],$headphones,'40.00');
+        // More finished examples: one sold and paid, one that ended below its reserve, one cancelled.
+        $organiser=$create($seller['id'],'Completed demo: desk organiser','A completed example with two bidders and an order that has been paid.','Home & Garden','20.00','22.00',1);
+        $service->placeBid($both['id'],$organiser,'22.00');
+        $service->placeBid($rival['id'],$organiser,'24.00');
+        $player=$create($seller['id'],'Completed demo: record player','A completed example whose only bid stayed below the reserve price.','Electronics','45.00','60.00',1);
+        $service->placeBid($buyer['id'],$player,'45.00');
+        foreach([$organiser,$player] as $id) $stmt->execute([gmdate('Y-m-d H:i:s',time()-172800),gmdate('Y-m-d H:i:s',time()-60),$id]);
+        $service->settleDue();
+        foreach($service->orders($seller['id']) as $order) if($order['auction_id']===$organiser) $service->completeOrder($seller['id'],$order['order_id']);
+        $stove=$create($both['id'],'Cancelled demo: camping stove','A cancelled example: the seller withdrew it before anyone bid.','Sports','16.00','20.00',3);
+        $service->cancelAuction($both['id'],$stove);
         echo "Demo accounts created: seller@example.test, buyer@example.test, rival@example.test, both@example.test.\nDemo password: DemoPass!2026\n";
     }
     echo "Setup complete ($driver). Start: php -S 127.0.0.1:8080 -t stage2\n";
