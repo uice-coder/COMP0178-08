@@ -259,6 +259,34 @@ def run(url, database):
         assert '>Lost<' in lost_page and '>Outbid<' not in lost_page
         done('My Bids standings: outbid while running, then won and lost')
 
+        # Two orders exist now: the demo reading chair and the bicycle, both sold by the seller to the buyer.
+        seller_orders = request(seller, 'myorders.php')
+        assert seller_orders.count('Mark as paid') == 2 and 'buyer@example.test' in seller_orders
+        buyer_orders = request(buyer, 'myorders.php')
+        assert 'Mark as paid' not in buyer_orders and 'seller@example.test' in buyer_orders
+        assert 'buyer@example.test' not in request(rival, 'myorders.php')
+        order_id = scalar('SELECT orderID FROM SaleOrder WHERE auctionID=1')
+        paid = {'action': 'mark_paid', 'order_id': order_id, 'csrf_token': csrf_token(seller_orders, 'myorders.php')}
+        request(guest, 'myorders.php', paid, expected=403)
+        request(seller, 'myorders.php', paid | {'csrf_token': ''}, expected=403)
+        request(seller, 'myorders.php', paid | {'action': 'delete'}, expected=400)
+        request(seller, 'myorders.php', paid | {'order_id': 'abc'}, expected=400)
+        buyer_token = csrf_token(buyer_orders, 'logout.php')
+        assert 'requires a seller account' in request(buyer, 'myorders.php', paid | {'csrf_token': buyer_token}, expected=422)
+        both_token = csrf_token(request(both, 'myorders.php'), 'logout.php')
+        assert 'Order not found.' in request(both, 'myorders.php', paid | {'csrf_token': both_token}, expected=422)
+        assert scalar('SELECT status FROM SaleOrder WHERE auctionID=1') == 'awaiting_payment'
+        done('order contact details stay private and only the seller may mark an order paid')
+        confirmed = request(seller, 'myorders.php', paid)
+        assert 'Order marked as paid.' in confirmed and confirmed.count('Mark as paid') == 1 and '>Completed<' in confirmed
+        assert scalar('SELECT status FROM SaleOrder WHERE auctionID=1') == 'completed'
+        assert scalar('SELECT status FROM SaleOrder WHERE auctionID<>1') == 'awaiting_payment'
+        assert 'already completed' in request(seller, 'myorders.php', paid, expected=422)
+        assert '>Completed<' in request(buyer, 'myorders.php')
+        assert 'The seller confirmed your payment of £66.00 for City bicycle' in request(buyer, 'notifications.php')
+        assert 'confirmed your payment' not in request(rival, 'notifications.php')
+        done('seller marks an order paid once; buyer sees it completed and is notified')
+
         request(buyer, 'logout.php', expected=405)
         request(buyer, 'logout.php', {'csrf_token': ''}, expected=403)
         logout_token = csrf_token(request(buyer, 'myorders.php'), 'logout.php')

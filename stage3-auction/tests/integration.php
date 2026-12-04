@@ -359,6 +359,32 @@ run_test('bid standings report winning, outbid, won, lost and unsold for each au
     check($theirs==[$leading=>'outbid',$behind=>'winning',$won=>'lost',$lost=>'won'],'Second bidder saw the wrong standings: '.json_encode($theirs));
     rejects(fn()=>$service->bidStandings($sellerId),'A seller-only account could read bid standings');
 });
+run_test('orders show both parties and only the seller can complete an order, once',function()use($service,$pdo,$sellerId,$buyerId,$buyer2Id,$bothId,$category){
+    $title='Order completion 51973';
+    $id=$service->createAuction($sellerId,auction_data($category,['title'=>$title]));
+    $service->placeBid($buyer2Id,$id,'18.00');$service->placeBid($buyerId,$id,'20.00');
+    expire($pdo,$id);$service->settleDue();
+    $find=fn(int $user)=>array_values(array_filter($service->orders($user),fn($o)=>$o['auction_id']===$id));
+    $mine=$find($buyerId);$sold=$find($sellerId);
+    check(count($mine)===1 && $mine[0]['role']==='bought' && $mine[0]['order_status']==='awaiting_payment' && $mine[0]['winning_cents']===2000,'Winning buyer did not see the order as bought');
+    check($mine[0]['other_name']==='Seller One' && $mine[0]['other_email']==='seller@example.test','Buyer did not see the seller as the other party');
+    check(count($sold)===1 && $sold[0]['role']==='sold' && $sold[0]['other_name']==='Buyer One' && $sold[0]['other_email']==='buyer@example.test','Seller did not see the buyer as the other party');
+    // The losing bidder and an unrelated seller are not part of the sale.
+    check($find($buyer2Id)===[] && $find($bothId)===[],'A user outside the sale could see the order');
+    $orderId=$mine[0]['order_id'];
+    rejects(fn()=>$service->completeOrder($buyerId,$orderId),'The buyer completed their own order');
+    rejects(fn()=>$service->completeOrder($bothId,$orderId),'Another seller completed the order');
+    rejects(fn()=>$service->completeOrder($sellerId,$orderId+100000),'A missing order was completed');
+    check($find($sellerId)[0]['order_status']==='awaiting_payment','A rejected request changed the order');
+    $service->completeOrder($sellerId,$orderId);
+    check($find($buyerId)[0]['order_status']==='completed' && $find($sellerId)[0]['order_status']==='completed','Order was not completed for both parties');
+    rejects(fn()=>$service->completeOrder($sellerId,$orderId),'An order was completed twice');
+    $notices=array_filter($service->notifications($buyerId),fn($n)=>$n['kind']==='order_completed' && (int)$n['auction_id']===$id);
+    check(count($notices)===1,'Buyer should receive exactly one completion notice, got '.count($notices));
+    $emails=array_filter($service->emails($buyerId),fn($e)=>str_contains($e['body'],'confirmed your payment of £20.00 for '.$title));
+    check(count($emails)===1,'Completion email was not queued exactly once');
+    check(!str_contains(json_encode($service->notifications($buyer2Id)),'confirmed your payment'),'Losing bidder received a completion notice');
+});
 run_test('notification and email lists remain scoped to the recipient',function()use($service,$buyerId,$buyer2Id,$bothId,$sellerId,$category){
     $marker='Private watch notification 72851';
     $id=$service->createAuction($sellerId,auction_data($category,['title'=>$marker]));
