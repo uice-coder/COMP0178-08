@@ -201,10 +201,10 @@ run_test('starting-price and increment rules use exact cents',function()use($ser
 });
 run_test('watching is unique and removable',function()use($service,$buyerId,$auctionId){
     $service->watch($buyerId,$auctionId,true);$service->watch($buyerId,$auctionId,true);
-    $watching=$service->dashboard($buyerId)['watching'];
+    $watching=$service->watchlist($buyerId);
     check(count(array_filter($watching,fn($r)=>(int)$r['id']===$auctionId))===1,'Duplicate watch entry');
     $service->watch($buyerId,$auctionId,false);
-    check(count($service->dashboard($buyerId)['watching'])===0,'Unwatch did not remove entry');
+    check(count($service->watchlist($buyerId))===0,'Unwatch did not remove entry');
 });
 run_test('watchlist composite key and references reject duplicates and orphan records',function()use($service,$pdo,$buyerId,$auctionId){
     $service->watch($buyerId,$auctionId);
@@ -258,10 +258,11 @@ run_test('public bid and outcome labels keep given names and hide the family nam
     check($statement->fetch()===['firstName'=>'Anne Marie','lastName'=>'van Dijk'],'Canonical name fields were changed');
     expire($pdo,$id);$service->settleDue();
     check($service->auction($id)['order']['winner_name']==='Anne Marie V','Public winner label exposes the family name');
-    foreach([$sellerId,(int)$buyer['id']] as $viewer) {
-        $orders=array_values(array_filter($service->dashboard($viewer)['orders'],fn($order)=>(int)$order['id']===$id));
-        check(count($orders)===1 && $orders[0]['winner_name']==='Anne Marie V','Dashboard winner label differs from auction winner');
-    }
+    // The public page keeps the short label. The two people in the sale see each other's full name on their own orders.
+    $order=fn(int $viewer)=>array_values(array_filter($service->orders($viewer),fn($o)=>$o['auction_id']===$id));
+    $sold=$order($sellerId);$bought=$order((int)$buyer['id']);
+    check(count($sold)===1 && $sold[0]['role']==='sold' && $sold[0]['other_name']==='Anne Marie van Dijk','Seller did not see the full name of their buyer on the order');
+    check(count($bought)===1 && $bought[0]['role']==='bought' && $bought[0]['other_name']==='Seller One','Buyer did not see the name of their seller on the order');
 });
 run_test('only owner may cancel and bids prevent cancellation',function()use($service,$sellerId,$buyerId,$category){
     $id=$service->createAuction($sellerId,auction_data($category));
@@ -305,7 +306,7 @@ run_test('collaborative recommendations follow overlapping bidder history',funct
     $service->placeBid($buyerId,$shared,'10.00');$service->placeBid($buyer2Id,$shared,'11.00');
     $candidate=$service->createAuction($sellerId,auction_data($category,['title'=>'Recommended candidate']));
     $service->placeBid($buyer2Id,$candidate,'10.00');
-    $recs=$service->dashboard($buyerId)['recommendations'];
+    $recs=$service->recommendations($buyerId);
     $ids=array_map(fn($r)=>(int)$r['id'],$recs);
     check(in_array($candidate,$ids,true),'No collaborative candidate from overlapping bidder history');
     check(!in_array($shared,$ids,true),'Already-bid auction recommended');
@@ -358,6 +359,27 @@ run_test('bid standings report winning, outbid, won, lost and unsold for each au
     $theirs=[];foreach($service->bidStandings($other) as $r) $theirs[$r['id']]=$r['standing'];
     check($theirs==[$leading=>'outbid',$behind=>'winning',$won=>'lost',$lost=>'won'],'Second bidder saw the wrong standings: '.json_encode($theirs));
     rejects(fn()=>$service->bidStandings($sellerId),'A seller-only account could read bid standings');
+});
+run_test('watchlist lists only the buyer\'s watched auctions with current prices, running ones first',function()use($service,$pdo,$sellerId,$category){
+    $person=fn(string $tag)=>(int)$service->register('Watch',$tag.'@example.test','WatchCheckPass!2026','buyer',$tag)['id'];
+    $me=$person('watchme');$other=$person('watchother');
+    $list=fn(string $title,int $seconds)=>$service->createAuction($sellerId,auction_data($category,['title'=>$title,'ends_at'=>gmdate('Y-m-d H:i:s',time()+$seconds)]));
+    // Created in a different order from their end times, so the order cannot come from the auction IDs.
+    $later=$list('Watch later',7200);$sooner=$list('Watch sooner',3600);$ended=$list('Watch ended',1800);$notMine=$list('Watch not mine',3600);
+    foreach([$later,$sooner,$ended] as $id) $service->watch($me,$id);
+    $service->watch($other,$notMine);
+    $service->placeBid($other,$sooner,'12.00');
+    expire($pdo,$ended);$service->settleDue();
+    $ids=fn(int $user)=>array_map(fn($r)=>$r['id'],$service->watchlist($user));
+    $rows=$service->watchlist($me);
+    check($ids($me)===[$sooner,$later,$ended],'Watchlist contents or order wrong: '.json_encode($ids($me)));
+    check($rows[0]['current_cents']===1200 && $rows[0]['bid_count']===1 && $rows[0]['min_bid_cents']===1300,'Watched auction did not show the latest bid');
+    check($rows[1]['current_cents']===1000 && $rows[1]['bid_count']===0,'Unbid watched auction did not show its starting price');
+    check($rows[2]['status']==='unsold','Ended watched auction did not show its outcome');
+    check($ids($other)===[$notMine],'Another buyer\'s watchlist was mixed in');
+    $service->watch($me,$later,false);
+    check($ids($me)===[$sooner,$ended],'Removed auction stayed on the watchlist');
+    rejects(fn()=>$service->watchlist($sellerId),'A seller-only account could read a watchlist');
 });
 run_test('orders show both parties and only the seller can complete an order, once',function()use($service,$pdo,$sellerId,$buyerId,$buyer2Id,$bothId,$category){
     $title='Order completion 51973';

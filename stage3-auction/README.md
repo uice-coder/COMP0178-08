@@ -66,7 +66,7 @@ What the demo data shows:
 - **Buyer view:** **My Bids** has one row per auction the buyer has bid on, with their highest bid, the current highest bid and a status: Winning, Outbid, Won, Lost or Not sold. `buyer@example.test` starts with **Oak desk lamp** Winning, **City bicycle** Outbid (with the lowest bid that would take the lead) and **Completed demo: reading chair** Won.
 - **Outcomes:** **Completed demo: reading chair** shows a sale and its order. **Completed demo: antique print** shows an auction that ended with no bids.
 - **Orders:** **My Orders** lists what an account bought and what it sold, with the other person's name and email, the price and the status. Only the buyer and the seller of a sale see each other's email. The reading chair order starts as Awaiting payment. `seller@example.test` clicks **Mark as paid** when the money has arrived: the order becomes Completed and `buyer@example.test` gets a notification.
-- **Watchlist:** `buyer@example.test` watches **City bicycle** and **Compact film camera**. The listing page has an add/remove watchlist button.
+- **Watchlist:** `buyer@example.test` watches **City bicycle** and **Compact film camera**. The listing page has an add/remove watchlist button. **My Watchlist** lists running auctions first, the soonest to end at the top, the same order as My Bids.
 - **Recommendations:** each buyer's **Recommended** page lists auctions that similar buyers are bidding on. A buyer is similar if they bid in the same category (1 point per shared category) or on the same auction (2 more points). **Tennis racket** is in the demo to show a category-only match.
 - **Notifications:** each account sees only its own notifications.
 
@@ -128,8 +128,8 @@ Last verified on 4 December 2026 with PHP 8.5.11:
 
 | Suite | Result |
 |---|---|
-| Integration, SQLite | 32 of 32 pass |
-| Integration, MySQL 26.7.0 | 35 of 35 pass (adds three tests for simultaneous bids and settlement) |
+| Integration, SQLite | 33 of 33 pass |
+| Integration, MySQL 26.7.0 | 36 of 36 pass (adds three tests for simultaneous bids and settlement) |
 | Email queue (`mail_worker.php`) | 9 of 9 pass, using a simulated sender |
 | Website (`http_stage2.py`) | 24 of 24 scenario groups pass |
 | Apache 2.4.67 (PHP through PHP-FPM) with MySQL, folder placed under the web root | Every page loads for a guest and the four demo accounts; everything outside `stage2/` returns 403 |

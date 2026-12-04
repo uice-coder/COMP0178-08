@@ -117,7 +117,10 @@ def run(url, database):
         done('collaborative recommendation rendering and seller restriction')
 
         # The initial buyer watches the bicycle and camera. Rival watches neither.
-        assert 'Compact film camera' in request(buyer, 'mywatchlist.php')
+        watch_page = request(buyer, 'mywatchlist.php')
+        assert 'Compact film camera' in watch_page and 'Oak desk lamp' not in watch_page
+        # The bicycle ends a day before the camera, so it is listed first.
+        assert watch_page.index('City bicycle') < watch_page.index('Compact film camera')
         assert 'Compact film camera' not in request(rival, 'mywatchlist.php')
         request(seller, 'mywatchlist.php', expected=403)
         request(guest, 'mywatchlist.php', expected=403)

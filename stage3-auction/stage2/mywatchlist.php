@@ -23,11 +23,10 @@ try{
         || !in_array($user['role'], ['buyer', 'both'], true)
     ) {
         http_response_code(403);
-        exit('A buyer account is required to view ur watchlist.');
+        exit('A buyer account is required to view your watchlist.');
     }
 
-    $dashboard = $service->dashboard((int) $user['id']);
-    $watchlist = $dashboard['watching'];
+    $watchlist = $service->watchlist((int) $user['id']);
 
 } catch(Throwable $exception){
     error_log($exception->getMessage());

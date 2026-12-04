@@ -198,7 +198,7 @@ final class AuctionService {
         $this->transaction(function()use($userId,$auctionId,$watch){
             $a=$this->lockedAuction($auctionId);
             if($watch) {
-                if((int)$a['seller_id']===$userId) throw new DomainException('Your own auctions are already in your seller dashboard.');
+                if((int)$a['seller_id']===$userId) throw new DomainException('Your own auctions are already under My Listings.');
                 if(!$this->one('SELECT buyerID AS buyer_id FROM WatchlistEntry WHERE buyerID=? AND auctionID=?',[$userId,$auctionId])) $this->run('INSERT INTO WatchlistEntry(buyerID,auctionID,watchedAt) VALUES(?,?,?)',[$userId,$auctionId,$this->now()]);
             } else $this->run('DELETE FROM WatchlistEntry WHERE buyerID=? AND auctionID=?',[$userId,$auctionId]);
         });
@@ -279,6 +279,12 @@ final class AuctionService {
         foreach($ranked as $r) { $a=$details[(int)$r['auction_id']];$a['score']=(int)$r['score'];$rows[]=$a; }
         return $rows;
     }
+    /** Order for the buyer's lists: running auctions first, the soonest to end at the top; then finished ones, most recent first. The rows must arrive ordered by end time. */
+    private function runningFirst(array $rows,string $now): array {
+        $running=[];$ended=[];
+        foreach($rows as $r) { if($r['status']==='open' && $r['ends_at']>$now) $running[]=$r; else $ended[]=$r; }
+        return array_merge($running,array_reverse($ended));
+    }
     /** One row per auction this buyer has bid on: their highest bid, the current highest bid and how they stand. */
     public function bidStandings(int $userId): array {
         $this->requireUser($userId,'buyer');$now=$this->now();
@@ -296,8 +302,7 @@ final class AuctionService {
             LEFT JOIN SaleOrder o ON o.auctionID=a.auctionID
             LEFT JOIN Bid won ON won.auctionID=o.auctionID AND won.bidID=o.winningBidID
             ORDER BY a.endsAt ASC,a.auctionID ASC",[$userId]);
-        $running=[];$ended=[];
-        foreach($rows as $r) {
+        foreach($rows as &$r) {
             foreach(['id','your_bid_count','leading_buyer_id'] as $k) $r[$k]=(int)$r[$k];
             foreach(['increment_cents','your_max_cents','current_cents'] as $k) $r[$k]=self::storedCents($r[$k]);
             $r['winner_id']=$r['winner_id']===null?null:(int)$r['winner_id'];
@@ -309,10 +314,16 @@ final class AuctionService {
                 $r['status']==='open' => 'closing', // past its end time, not settled yet
                 default => $r['status'], // 'unsold': the highest bid was below the reserve
             };
-            if($r['running']) $running[]=$r; else $ended[]=$r;
         }
-        // Running auctions first, the soonest to end at the top; then finished ones, most recent first.
-        return array_merge($running,array_reverse($ended));
+        unset($r);
+        return $this->runningFirst($rows,$now);
+    }
+    /** The auctions on this buyer's watchlist, with the same price and bid details as the browse list. */
+    public function watchlist(int $userId): array {
+        $this->requireUser($userId,'buyer');
+        // Joining the buyer's watchlist rows to the auctions reads only the watched auctions.
+        $rows=$this->all($this->baseSql().' JOIN WatchlistEntry w ON w.auctionID=a.auctionID WHERE w.buyerID=? ORDER BY a.endsAt ASC,a.auctionID ASC',[$userId]);
+        return $this->runningFirst(array_map($this->enrich(...),$rows),$this->now());
     }
     /** The orders this user is part of, as the winning buyer ('bought') or as the seller ('sold'), newest first. */
     public function orders(int $userId): array {
@@ -351,21 +362,5 @@ final class AuctionService {
             if($this->run("UPDATE SaleOrder SET status='completed' WHERE orderID=? AND status='awaiting_payment'",[$orderId])!==1) throw new DomainException('This order is already completed.');
             $this->notify((int)$o['buyer_id'],(int)$o['auction_id'],'order_completed','The seller confirmed your payment of £'.number_format(self::storedCents($o['winning_cents'])/100,2,'.','').' for '.$o['title'].'. Your order is complete.');
         });
-    }
-    public function dashboard(int $userId): array {
-        $this->requireUser($userId);$rows=$this->browse(['status'=>'all','sort'=>'newest']);
-        $mine=array_values(array_filter($rows,fn($a)=>$a['seller_id']===$userId));
-        $maxima=[];foreach($this->all('SELECT auctionID AS auction_id,amount AS your_max_cents FROM Bid WHERE buyerID=?',[$userId]) as $b) {
-            $aid=(int)$b['auction_id'];$maxima[$aid]=max($maxima[$aid]??0,self::storedCents($b['your_max_cents']));
-        }
-        $bids=[];foreach($rows as $a) if(isset($maxima[$a['id']])) {$a['your_max_cents']=$maxima[$a['id']];$bids[]=$a;}
-        $watchids=array_map('intval',array_column($this->all('SELECT auctionID AS auction_id FROM WatchlistEntry WHERE buyerID=?',[$userId]),'auction_id'));
-        $watching=array_values(array_filter($rows,fn($a)=>in_array($a['id'],$watchids,true)));
-        $orders=[];
-        foreach($this->all('SELECT o.orderID AS order_id,o.auctionID AS auction_id,o.status AS order_status,b.amount AS winning_cents,'. $this->bidderName('u').' AS winner_name FROM SaleOrder o JOIN Bid b ON b.auctionID=o.auctionID AND b.bidID=o.winningBidID JOIN `User` u ON u.userID=b.buyerID JOIN Auction a ON a.auctionID=o.auctionID WHERE b.buyerID=? OR a.sellerID=? ORDER BY o.orderID DESC',[$userId,$userId]) as $o) {
-            $o['winning_cents']=self::storedCents($o['winning_cents']);
-            foreach($rows as $a) if($a['id']===(int)$o['auction_id']) {$orders[]=array_merge($a,$o);break;}
-        }
-        return ['mine'=>$mine,'bids'=>$bids,'watching'=>$watching,'orders'=>$orders,'recommendations'=>$this->recommendations($userId)];
     }
 }
