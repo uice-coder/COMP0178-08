@@ -167,6 +167,7 @@ final class AuctionService {
                 FROM SaleOrder o JOIN Bid b ON b.auctionID=o.auctionID AND b.bidID=o.winningBidID JOIN `User` u ON u.userID=b.buyerID
                 WHERE o.auctionID=?',[$id]);
             if($a['order']) $a['order']['winning_cents']=self::storedCents($a['order']['winning_cents']);
+            $a['seller_rating']=$this->sellerRating($a['seller_id']);
             return $a;
         });
     }
@@ -449,7 +450,7 @@ final class AuctionService {
         // The winning bid links the order to its buyer; the auction links it to its seller.
         // Only the two people in a sale see each other's full name and email.
         $rows=$this->all('SELECT o.orderID AS order_id,o.auctionID AS auction_id,o.status AS order_status,o.createdAt AS created_at,
-                o.completedAt AS completed_at,a.title,b.amount AS winning_cents,
+                o.completedAt AS completed_at,r.stars AS rating_stars,r.comment AS rating_comment,a.title,b.amount AS winning_cents,
                 a.sellerID AS seller_id,'.$this->personName('su').' AS seller_name,su.email AS seller_email,
                 b.buyerID AS buyer_id,'.$this->personName('bu').' AS buyer_name,bu.email AS buyer_email
             FROM SaleOrder o
@@ -457,6 +458,7 @@ final class AuctionService {
             JOIN Bid b ON b.auctionID=o.auctionID AND b.bidID=o.winningBidID
             JOIN `User` su ON su.userID=a.sellerID
             JOIN `User` bu ON bu.userID=b.buyerID
+            LEFT JOIN Rating r ON r.orderID=o.orderID
             WHERE b.buyerID=? OR a.sellerID=?
             ORDER BY o.orderID DESC',[$userId,$userId]);
         $orders=[];
@@ -464,6 +466,7 @@ final class AuctionService {
             $bought=(int)$r['buyer_id']===$userId;
             $orders[]=['order_id'=>(int)$r['order_id'],'auction_id'=>(int)$r['auction_id'],'title'=>$r['title'],
                 'order_status'=>$r['order_status'],'created_at'=>$r['created_at'],'completed_at'=>$r['completed_at'],
+                'rating_stars'=>$r['rating_stars']===null?null:(int)$r['rating_stars'],'rating_comment'=>$r['rating_comment'],
                 'winning_cents'=>self::storedCents($r['winning_cents']),'role'=>$bought?'bought':'sold',
                 'other_name'=>$bought?$r['seller_name']:$r['buyer_name'],'other_email'=>$bought?$r['seller_email']:$r['buyer_email']];
         }
@@ -486,5 +489,38 @@ final class AuctionService {
             $this->notify((int)$o['buyer_id'],(int)$o['auction_id'],'order_completed',
                 'The seller confirmed your payment of £'.$paid.' for '.$o['title'].'. Your order is complete.');
         });
+    }
+    /** The buyer of a completed order rates its seller from 1 to 5 stars, once, with an optional comment. */
+    public function rateOrder(int $userId,int $orderId,int $stars,string $comment=''): void {
+        $this->requireUser($userId,'buyer');
+        if($stars<1 || $stars>5) throw new DomainException('Choose a rating from 1 to 5 stars.');
+        $comment=trim($comment);
+        if(mb_strlen($comment)>500) throw new DomainException('The comment must contain at most 500 characters.');
+        $this->transaction(function()use($userId,$orderId,$stars,$comment){
+            $o=$this->one('SELECT o.status,o.auctionID AS auction_id,a.sellerID AS seller_id,a.title,b.buyerID AS buyer_id
+                FROM SaleOrder o JOIN Auction a ON a.auctionID=o.auctionID JOIN Bid b ON b.auctionID=o.auctionID AND b.bidID=o.winningBidID
+                WHERE o.orderID=?',[$orderId]);
+            // Another buyer's order gets the same answer as a missing one.
+            if(!$o || (int)$o['buyer_id']!==$userId) throw new DomainException('Order not found.');
+            if($o['status']!=='completed') throw new DomainException('You can rate the seller once the order is completed.');
+            // The order is the primary key of Rating, so two requests at once cannot both store a rating.
+            try {
+                $this->run('INSERT INTO Rating(orderID,stars,comment,createdAt) VALUES(?,?,?,?)',
+                    [$orderId,$stars,$comment===''?null:$comment,$this->now()]);
+            } catch(PDOException $e) {
+                if(str_starts_with((string)$e->getCode(),'23')) throw new DomainException('You have already rated this order.');
+                throw $e;
+            }
+            $this->notify((int)$o['seller_id'],(int)$o['auction_id'],'rated','The buyer of '.$o['title'].' rated you '.$stars.' out of 5.');
+        });
+    }
+    /** How buyers have rated a seller: the number of ratings and their average to one decimal place (null when there are none). */
+    public function sellerRating(int $sellerId): array {
+        // A rating belongs to an order, and the order's auction names the seller.
+        $row=$this->one('SELECT COUNT(*) AS rating_count,AVG(r.stars) AS average
+            FROM Rating r JOIN SaleOrder o ON o.orderID=r.orderID JOIN Auction a ON a.auctionID=o.auctionID
+            WHERE a.sellerID=?',[$sellerId]);
+        $count=(int)$row['rating_count'];
+        return ['count'=>$count,'average'=>$count?round((float)$row['average'],1):null];
     }
 }

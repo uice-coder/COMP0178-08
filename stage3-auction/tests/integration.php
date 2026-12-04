@@ -85,7 +85,7 @@ run_test('registration persists a password hash and roles', function()use($pdo,$
     }
 });
 run_test('core tables and attributes match the expected schema',function()use($pdo){
-    // The group ER model, plus what was added afterwards: SaleOrder.completedAt.
+    // The group ER model, plus what was added afterwards: SaleOrder.completedAt and the Rating table.
     $expected=[
         'User'=>['userID','email','firstName','lastName','passwordHash','createdAt'],
         'Buyer'=>['userID'], 'Seller'=>['userID'],
@@ -94,6 +94,7 @@ run_test('core tables and attributes match the expected schema',function()use($p
         'Bid'=>['bidID','auctionID','buyerID','amount','placedAt'],
         'WatchlistEntry'=>['buyerID','auctionID','watchedAt'],
         'SaleOrder'=>['orderID','auctionID','winningBidID','status','createdAt','completedAt'],
+        'Rating'=>['orderID','stars','comment','createdAt'],
     ];
     foreach($expected as $table=>$columns) {
         $statement=$pdo->query('SELECT * FROM `'.$table.'` WHERE 1=0');
@@ -469,6 +470,51 @@ run_test('orders show both parties and only the seller can complete an order, on
     $emails=array_filter($service->emails($buyerId),fn($e)=>str_contains($e['body'],'confirmed your payment of £20.00 for '.$title));
     check(count($emails)===1,'Completion email was not queued exactly once');
     check(!str_contains(json_encode($service->notifications($buyer2Id)),'confirmed your payment'),'Losing bidder received a completion notice');
+});
+run_test('the buyer of a completed order rates its seller once, and the seller\'s average follows',function()use($service,$pdo,$sellerId,$buyerId,$buyer2Id,$bothId,$category){
+    // Sells one auction to the given buyer and returns [auction ID, order ID].
+    $sell=function(string $title,int $winner)use($service,$pdo,$sellerId,$category): array {
+        $id=$service->createAuction($sellerId,auction_data($category,['title'=>$title]));
+        $service->placeBid($winner,$id,'20.00');expire($pdo,$id);$service->settleDue();
+        foreach($service->orders($sellerId) as $o) if($o['auction_id']===$id) return [$id,$o['order_id']];
+        throw new RuntimeException('No order was created for '.$title);
+    };
+    $none=['count'=>0,'average'=>null];
+    check($service->sellerRating($sellerId)===$none,'A seller started with ratings');
+    [$firstAuction,$first]=$sell('Rated sale 40417',$buyerId);
+    [,$second]=$sell('Rated sale 40418',$buyer2Id);
+    // Not before the seller has confirmed payment.
+    rejects(fn()=>$service->rateOrder($buyerId,$first,5),'An unpaid order was rated');
+    $service->completeOrder($sellerId,$first);$service->completeOrder($sellerId,$second);
+    rejects(fn()=>$service->rateOrder($buyer2Id,$first,5),'Another buyer rated the order');
+    rejects(fn()=>$service->rateOrder($sellerId,$first,5),'The seller rated their own sale');
+    rejects(fn()=>$service->rateOrder($buyerId,$first+100000,5),'A missing order was rated');
+    foreach([0,6,-1] as $stars) rejects(fn()=>$service->rateOrder($buyerId,$first,$stars),'A rating of '.$stars.' stars was accepted');
+    rejects(fn()=>$service->rateOrder($buyerId,$first,5,str_repeat('x',501)),'A comment over 500 characters was accepted');
+    check($service->sellerRating($sellerId)===$none,'A rejected rating was counted');
+    $find=fn(int $user,int $order)=>array_values(array_filter($service->orders($user),fn($o)=>$o['order_id']===$order))[0];
+    check($find($buyerId,$first)['rating_stars']===null && $find($buyerId,$first)['rating_comment']===null,'An unrated order showed a rating');
+    $service->rateOrder($buyerId,$first,5,'  Quick and friendly.  ');
+    rejects(fn()=>$service->rateOrder($buyerId,$first,1),'An order was rated twice');
+    check($service->sellerRating($sellerId)===['count'=>1,'average'=>5.0],'One rating of 5 was not the average');
+    $service->rateOrder($buyer2Id,$second,2);
+    check($service->sellerRating($sellerId)===['count'=>2,'average'=>3.5],'Average of 5 and 2: '.json_encode($service->sellerRating($sellerId)));
+    check($service->sellerRating($bothId)===$none,'Another seller received the ratings');
+    check($service->auction($firstAuction)['seller_rating']===['count'=>2,'average'=>3.5],'The listing did not carry its seller\'s rating');
+    // Both people in the sale see the rating on the order; the comment is stored trimmed, and an empty one as NULL.
+    foreach([$buyerId,$sellerId] as $user) {
+        $order=$find($user,$first);
+        check($order['rating_stars']===5 && $order['rating_comment']==='Quick and friendly.','Rating missing from the order for user '.$user);
+    }
+    check($find($sellerId,$second)['rating_stars']===2 && $find($sellerId,$second)['rating_comment']===null,'Rating without a comment was not stored as such');
+    $notices=array_values(array_filter($service->notifications($sellerId),fn($n)=>$n['kind']==='rated'));
+    check(count($notices)===2 && str_contains($notices[1]['message'],'The buyer of Rated sale 40417 rated you 5 out of 5.'),'Seller was not told about each rating once');
+    check(!str_contains(json_encode($service->notifications($buyer2Id)),'rated you'),'A buyer received a rating notice');
+    // The database itself allows one rating per order, of 1 to 5 stars, for an existing order.
+    integrity_rejects(fn()=>$pdo->exec("INSERT INTO Rating(orderID,stars,createdAt) VALUES($first,3,'2026-01-01 00:00:00')"),'Second rating for one order accepted');
+    integrity_rejects(fn()=>$pdo->exec("UPDATE Rating SET stars=6 WHERE orderID=$first"),'Six stars accepted');
+    integrity_rejects(fn()=>$pdo->exec("UPDATE Rating SET stars=0 WHERE orderID=$first"),'Zero stars accepted');
+    integrity_rejects(fn()=>$pdo->exec("INSERT INTO Rating(orderID,stars,createdAt) VALUES(999999,3,'2026-01-01 00:00:00')"),'Rating for a missing order accepted');
 });
 run_test('notification and email lists remain scoped to the recipient',function()use($service,$buyerId,$buyer2Id,$bothId,$sellerId,$category){
     $marker='Private watch notification 72851';

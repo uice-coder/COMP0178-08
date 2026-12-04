@@ -13,7 +13,9 @@ CREATE TABLE Bid (bidID INTEGER PRIMARY KEY AUTOINCREMENT, auctionID INTEGER NOT
 CREATE INDEX bids_buyer ON Bid(buyerID,auctionID);
 CREATE TABLE WatchlistEntry (buyerID INTEGER NOT NULL REFERENCES Buyer(userID), auctionID INTEGER NOT NULL REFERENCES Auction(auctionID), watchedAt TIMESTAMP NOT NULL, PRIMARY KEY(buyerID,auctionID));
 CREATE TABLE SaleOrder (orderID INTEGER PRIMARY KEY AUTOINCREMENT, auctionID INTEGER NOT NULL UNIQUE REFERENCES Auction(auctionID), winningBidID INTEGER NOT NULL UNIQUE, status VARCHAR(30) NOT NULL DEFAULT 'awaiting_payment' CHECK(status IN ('awaiting_payment','completed')), createdAt TIMESTAMP NOT NULL, completedAt TIMESTAMP, FOREIGN KEY(auctionID,winningBidID) REFERENCES Bid(auctionID,bidID), CHECK((status='awaiting_payment' AND completedAt IS NULL) OR (status='completed' AND completedAt IS NOT NULL)));
--- Application infrastructure extensions, separate from the eight core entities.
+-- Added after the ER model: the buyer's rating of the seller, at most one per order.
+CREATE TABLE Rating (orderID INTEGER PRIMARY KEY REFERENCES SaleOrder(orderID), stars INTEGER NOT NULL CHECK(stars BETWEEN 1 AND 5), comment VARCHAR(500), createdAt TIMESTAMP NOT NULL);
+-- Application infrastructure extensions, separate from the core entities.
 CREATE TABLE notifications (id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL REFERENCES "User"(userID),auction_id INTEGER REFERENCES Auction(auctionID),kind TEXT NOT NULL,message TEXT NOT NULL,read_at TEXT,created_at TEXT NOT NULL);
 CREATE INDEX notifications_user ON notifications(user_id,created_at);
 CREATE TABLE email_outbox (id INTEGER PRIMARY KEY AUTOINCREMENT,notification_id INTEGER NOT NULL UNIQUE REFERENCES notifications(id),recipient TEXT NOT NULL,subject TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','sent')),attempts INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL,sent_at TEXT);

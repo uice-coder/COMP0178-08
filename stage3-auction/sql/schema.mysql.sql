@@ -72,6 +72,15 @@ CREATE TABLE SaleOrder (
  FOREIGN KEY (auctionID, winningBidID) REFERENCES Bid(auctionID, bidID),
  CHECK ((status = 'awaiting_payment' AND completedAt IS NULL) OR (status = 'completed' AND completedAt IS NOT NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+-- Added after the ER model: the buyer's rating of the seller, at most one per order.
+-- The order already names both people (buyer through the winning bid, seller through the auction).
+CREATE TABLE Rating (
+ orderID INTEGER PRIMARY KEY,
+ stars TINYINT NOT NULL CHECK (stars BETWEEN 1 AND 5),
+ comment VARCHAR(500),
+ createdAt TIMESTAMP NOT NULL,
+ FOREIGN KEY (orderID) REFERENCES SaleOrder(orderID)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 -- Application infrastructure extensions; not additional core ER entities.
 CREATE TABLE notifications (
  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,

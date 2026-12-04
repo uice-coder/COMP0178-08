@@ -80,7 +80,12 @@ try {
         $service->watch($buyer['id'],$player);
         foreach([$organiser,$player] as $id) $stmt->execute([gmdate('Y-m-d H:i:s',time()-172800),gmdate('Y-m-d H:i:s',time()-60),$id]);
         $service->settleDue();
-        foreach($service->orders($seller['id']) as $order) if($order['auction_id']===$organiser) $service->completeOrder($seller['id'],$order['order_id']);
+        // The organiser order is paid, and its buyer has rated the seller.
+        foreach($service->orders($seller['id']) as $order) {
+            if($order['auction_id']!==$organiser) continue;
+            $service->completeOrder($seller['id'],$order['order_id']);
+            $service->rateOrder($rival['id'],$order['order_id'],4,'Well packed and posted the next day.');
+        }
         $stove=$create($both['id'],'Cancelled demo: camping stove','A cancelled example: the seller withdrew it before anyone bid.','Sports','16.00','20.00',3);
         // The buyer watches it first, so the cancellation reaches them as a notification.
         $service->watch($buyer['id'],$stove);

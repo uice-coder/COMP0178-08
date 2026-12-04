@@ -65,7 +65,16 @@
     <!-- Item details: the category links to Browse filtered to that category -->
     <ul class="list-unstyled">
       <li><strong>Category:</strong> <a href="browse.php?cat=<?= (int)$auction['category_id'] ?>"><?= htmlspecialchars($auction['category_name'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></a></li>
-      <li><strong>Seller:</strong> <?= htmlspecialchars($auction['seller_name'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?><?= $isOwnListing ? ' (you)' : '' ?></li>
+      <li>
+        <strong>Seller:</strong> <?= htmlspecialchars($auction['seller_name'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?><?= $isOwnListing ? ' (you)' : '' ?>
+        <!-- The average of the ratings buyers gave this seller after paid orders -->
+        <?php $rating = $auction['seller_rating']; ?>
+        <?php if ($rating['count'] > 0): ?>
+          <span class="text-muted">· ★ <?= number_format($rating['average'], 1) ?> out of 5 (<?= $rating['count'] ?> <?= $rating['count'] === 1 ? 'rating' : 'ratings' ?>)</span>
+        <?php else: ?>
+          <span class="text-muted">· no ratings yet</span>
+        <?php endif; ?>
+      </li>
       <?php if ($condition !== ''): ?>
         <li><strong>Condition:</strong> <?= htmlspecialchars($condition, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></li>
       <?php endif; ?>

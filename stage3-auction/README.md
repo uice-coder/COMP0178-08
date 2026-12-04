@@ -38,19 +38,32 @@ With no `.env` file the site uses SQLite and creates `storage/auction.sqlite`. T
 2. Copy `.env.example` from the repository root to `.env` in this folder, and set `DB_DSN`, `DB_USER` and `DB_PASSWORD`.
 3. Run the same two commands as above.
 
-If the group already has a database, compare it with `sql/schema.mysql.sql` first, especially `Bid`, `SaleOrder`, `notifications` and `email_outbox`. Do not submit the local `.env` file.
+If the group already has a database, compare it with `sql/schema.mysql.sql` first, especially `Bid`, `SaleOrder`, `Rating`, `notifications` and `email_outbox`. Do not submit the local `.env` file.
 
 ### Updating a database made before 4 December 2026
 
-`SaleOrder` gained a `completedAt` column, the time the seller confirmed payment. A database created by an earlier version of `bin/setup.php` does not have it, and My Orders will not load until it does.
+Two things were added to the schema on that day. A database created by an earlier version of `bin/setup.php` lacks them, and the listing pages and My Orders will not load until it has both.
 
-- SQLite demo: delete `storage/auction.sqlite` and run `php bin/setup.php --demo` again.
-- MySQL or MariaDB, keeping the data: run these three statements. The second one gives orders that were already completed their sale time as the payment time, because the real time was never stored.
+For the SQLite demo, delete `storage/auction.sqlite` and run `php bin/setup.php --demo` again. For MySQL or MariaDB, the statements below add what is missing and keep the data.
+
+1. `SaleOrder` gained a `completedAt` column, the time the seller confirmed payment. The second statement gives orders that were already completed their sale time as the payment time, because the real time was never stored.
 
 ```sql
 ALTER TABLE SaleOrder ADD COLUMN completedAt TIMESTAMP NULL DEFAULT NULL;
 UPDATE SaleOrder SET completedAt = createdAt WHERE status = 'completed';
 ALTER TABLE SaleOrder ADD CHECK ((status = 'awaiting_payment' AND completedAt IS NULL) OR (status = 'completed' AND completedAt IS NOT NULL));
+```
+
+2. A new `Rating` table holds the buyer's rating of the seller, at most one per order.
+
+```sql
+CREATE TABLE Rating (
+ orderID INTEGER PRIMARY KEY,
+ stars TINYINT NOT NULL CHECK (stars BETWEEN 1 AND 5),
+ comment VARCHAR(500),
+ createdAt TIMESTAMP NOT NULL,
+ FOREIGN KEY (orderID) REFERENCES SaleOrder(orderID)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 ```
 
 ### Running under XAMPP or MAMP
@@ -72,18 +85,19 @@ The four demo accounts share the password `DemoPass!2026`.
 | `rival@example.test` | Buyer |
 | `both@example.test` | Buyer and seller |
 
-The demo creates 18 auctions across the five categories: 13 running, 2 sold, 2 not sold and 1 cancelled, with 14 bids, 9 watchlist entries and 2 orders.
+The demo creates 18 auctions across the five categories: 13 running, 2 sold, 2 not sold and 1 cancelled, with 14 bids, 9 watchlist entries, 2 orders and 1 seller rating.
 
 What the demo data shows:
 
 - **Browse:** the 13 running auctions fill two pages (ten per page), and every category has at least two of them, so search, the category filter, sorting and the page links all have something to show. Each row names its category. Choosing **Finished auctions** in the search bar lists the five ended auctions instead, each with a badge and a note saying how it ended: Sold (with the price), Not sold or Cancelled.
-- **Item details:** each listing page shows the category, the seller's name and the condition the seller entered, above the description. The category is a link to **Browse** filtered to that category. A seller looking at their own listing sees "(you)" after their name. The demo uses the conditions New, Used — like new, Used — good and Used — fair. A listing created without a condition shows no condition line.
+- **Item details:** each listing page shows the category, the seller's name with the average of their ratings, and the condition the seller entered, above the description. The category is a link to **Browse** filtered to that category. A seller looking at their own listing sees "(you)" after their name. The demo uses the conditions New, Used — like new, Used — good and Used — fair. A listing created without a condition shows no condition line.
 - **Bidding:** `buyer@example.test` and `rival@example.test` can view **City bicycle** in two separate sessions. The highest bid starts at £51 and the lowest next bid is £52. **Mechanical keyboard** has a longer bid history: four bids alternating between the two buyers.
 - **Seller view:** `seller@example.test` sees the highest bid and bid count under **My Listings**, and one outcome line per auction: Running (with whether the reserve is met), Sold (the buyer, the price and whether it is paid), Not sold (no bids, or the highest bid was below the reserve) or Cancelled.
 - **Editing a listing:** until a listing receives its first bid, its seller can open it and click **Edit listing** to correct the title, details, condition or category. The prices and the end time cannot be changed, and buyers watching the listing get a notification. **Science fiction paperbacks** and **Garden hand tool set** have no bids, so `seller@example.test` can try it on them.
 - **Buyer view:** **My Bids** has one row per auction the buyer has bid on, with their highest bid, the current highest bid and a status: Winning, Outbid, Won, Lost or Not sold. `buyer@example.test` starts with **Oak desk lamp** Winning, **City bicycle** and **Mechanical keyboard** Outbid (each with the lowest bid that would take the lead), **Completed demo: reading chair** Won and **Completed demo: record player** Not sold. `both@example.test` has the Lost example, **Completed demo: desk organiser**.
 - **Outcomes:** **Completed demo: reading chair** shows a sale and its order. **Completed demo: desk organiser** shows a sale with two bidders that has been paid. **Completed demo: antique print** ended with no bids, and **Completed demo: record player** ended with a bid below its reserve. **Cancelled demo: camping stove** was withdrawn by `both@example.test` before anyone bid.
 - **Orders:** **My Orders** lists what an account bought and what it sold, with the other person's name and email, the price and the status. Only the buyer and the seller of a sale see each other's email. The reading chair order starts as Awaiting payment. `seller@example.test` clicks **Mark as paid** when the money has arrived: the order becomes Completed, both sides see the time it was paid, and `buyer@example.test` gets a notification. The desk organiser order, between `seller@example.test` and `rival@example.test`, is already Completed and shows its payment time.
+- **Seller ratings:** once an order is Completed, its buyer can rate the seller from 1 to 5 stars on **My Orders**, once, with an optional comment. Both people in the sale see the rating on the order, and the seller gets a notification. Every listing page shows the seller's average and the number of ratings next to their name. `rival@example.test` has given `seller@example.test` 4 stars for the desk organiser, so the seller's listings start at "★ 4.0 out of 5 (1 rating)"; `both@example.test` has no ratings yet. To see the average change: `seller@example.test` marks the reading chair as paid, then `buyer@example.test` rates it.
 - **Watchlist:** `buyer@example.test` watches **City bicycle** and **Compact film camera**, `rival@example.test` watches **Mechanical keyboard** and **Jazz vinyl collection**, and `both@example.test` watches **Compact film camera**. The listing page has an add/remove watchlist button. **My Watchlist** lists running auctions first, the soonest to end at the top, the same order as My Bids.
 - **Watchlist outcomes:** `buyer@example.test` also watches four finished auctions, and **My Watchlist** shows what happened to each: **Completed demo: reading chair** Won, **Completed demo: desk organiser** Sold (to another buyer, with the price), **Completed demo: record player** Not sold (the reserve price was not met) and **Cancelled demo: camping stove** Cancelled. The reserve amount is not shown to buyers. The buyer's **Notifications** page has the matching messages for the desk organiser and the camping stove, because watchers are told when a watched auction sells or is cancelled.
 - **Recommendations:** each buyer's **Recommended** page lists auctions that similar buyers are bidding on. A buyer is similar if they bid in the same category (1 point per shared category) or on the same auction (2 more points). `buyer@example.test` is recommended **Noise-cancelling headphones** and **Compact film camera** first, because the rival bid on them and shares two auctions with the buyer. **Tennis racket** comes last: it is in the demo to show a category-only match.
@@ -130,9 +144,9 @@ curl -L -o stage2/js/bootstrap.bundle.min.js https://cdn.jsdelivr.net/npm/bootst
 
 | Lecture material | Where it is used |
 |---|---|
-| 1b SQL, pp. 40–46 and 58–60 | Browse and the seller list use `LEFT JOIN` with `GROUP BY`, `MAX` and `COUNT` to get each auction's current price and bid count, including auctions with no bids. My Bids groups one buyer's bids by auction with `GROUP BY` and `COUNT`, then uses `LEFT JOIN` to the order to find the winner of a sold auction. The seller list uses the same `LEFT JOIN` to the order and its winning bid; those columns are `NULL` for an auction that has not sold. |
+| 1b SQL, pp. 40–46 and 58–60 | Browse and the seller list use `LEFT JOIN` with `GROUP BY`, `MAX` and `COUNT` to get each auction's current price and bid count, including auctions with no bids. My Bids groups one buyer's bids by auction with `GROUP BY` and `COUNT`, then uses `LEFT JOIN` to the order to find the winner of a sold auction. The seller list uses the same `LEFT JOIN` to the order and its winning bid; those columns are `NULL` for an auction that has not sold. A seller's rating is `COUNT` and `AVG` over the ratings joined to their orders and auctions. |
 | 1b SQL, p. 73, and the InnoDB section of Lab 3 | On MySQL, bidding and settlement use transactions and row locks, so reading the highest bid and writing a new one happen one at a time per auction. |
-| 2 Database Design | Buyers and auctions are linked through `Bid`. An order points to the winning bid; foreign keys and unique constraints ensure the winning bid belongs to that auction and each auction has at most one order. My Orders finds the buyer through the winning bid and the seller through the auction, so the order stores neither of them a second time. An order also stores the time it was paid, and a `CHECK` constraint keeps that time empty until the order is completed and filled in afterwards. |
+| 2 Database Design | Buyers and auctions are linked through `Bid`. An order points to the winning bid; foreign keys and unique constraints ensure the winning bid belongs to that auction and each auction has at most one order. My Orders finds the buyer through the winning bid and the seller through the auction, so the order stores neither of them a second time. An order also stores the time it was paid, and a `CHECK` constraint keeps that time empty until the order is completed and filled in afterwards. A rating uses its order's ID as its own primary key, so an order has at most one rating, and it stores neither the buyer nor the seller because the order already leads to both. |
 | Lab 4, pp. 13–15 | All pages use the shared `db.php` connection and handle forms in PHP. Every query uses PDO bound parameters. |
 
 ## Tests
@@ -147,16 +161,16 @@ Last verified on 4 December 2026 with PHP 8.5.11:
 
 | Suite | Result |
 |---|---|
-| Integration, SQLite | 36 of 36 pass |
-| Integration, MySQL 26.7.0 | 39 of 39 pass (adds three tests for simultaneous bids and settlement) |
+| Integration, SQLite | 37 of 37 pass |
+| Integration, MySQL 26.7.0 | 40 of 40 pass (adds three tests for simultaneous bids and settlement) |
 | Email queue (`mail_worker.php`) | 9 of 9 pass, using a simulated sender |
-| Website (`http_stage2.py`) | 34 of 34 scenario groups pass |
+| Website (`http_stage2.py`) | 36 of 36 scenario groups pass |
 | Apache 2.4.67 (PHP through PHP-FPM) with MySQL, folder placed under the web root | Every page loads for a guest and the four demo accounts; everything outside `stage2/` returns 403 |
-| Real browser | The login pop-up opens, a bid placed in a second session appears on the listing page without a reload, a new bid changes the My Bids status from Outbid to Winning, the seller's Mark as paid button changes an order to Completed and shows the payment time, My Listings shows an outcome line for every auction, My Watchlist shows one for every finished auction, the navigation bar shows the unread notification count, a seller's edit of an unbid listing is saved, and Browse lists finished auctions with their outcome |
+| Real browser | The login pop-up opens, a bid placed in a second session appears on the listing page without a reload, a new bid changes the My Bids status from Outbid to Winning, the seller's Mark as paid button changes an order to Completed and shows the payment time, a buyer's rating of that order appears for both sides and changes the seller's average on the listing page, My Listings shows an outcome line for every auction, My Watchlist shows one for every finished auction, the navigation bar shows the unread notification count, a seller's edit of an unbid listing is saved, and Browse lists finished auctions with their outcome |
 
 Not verified: MariaDB (the XAMPP default), XAMPP's and MAMP's own Apache and PHP builds, and delivery of real email.
 
-The website test starts its own PHP server on a local port with a temporary SQLite file. It covers valid bids, rejected amounts and invalid input, guests, missing form tokens, late bids, live updates read from a second session, the My Bids status before and after an auction closes, the outcome notifications for buyer and seller, the unread notification count in the navigation bar, editing a listing before its first bid, the category on Browse rows and the Browse list of finished auctions, the seller marking an order as paid and the payment time shown to both sides, the outcome shown on the seller list (including an auction that ends below its reserve), the outcome shown on My Watchlist for won, sold, unsold and cancelled auctions, and Browse, My Watchlist and Recommended closing an auction that is past its end time. If `php` is not on the command path, set `PHP_BIN` to the PHP binary (for example MAMP's) before running it.
+The website test starts its own PHP server on a local port with a temporary SQLite file. It covers valid bids, rejected amounts and invalid input, guests, missing form tokens, late bids, live updates read from a second session, the My Bids status before and after an auction closes, the outcome notifications for buyer and seller, the unread notification count in the navigation bar, editing a listing before its first bid, the category on Browse rows and the Browse list of finished auctions, the seller marking an order as paid and the payment time shown to both sides, the buyer rating the seller of a paid order (once, and not before payment) and the average on the listing page, the outcome shown on the seller list (including an auction that ends below its reserve), the outcome shown on My Watchlist for won, sold, unsold and cancelled auctions, and Browse, My Watchlist and Recommended closing an auction that is past its end time. If `php` is not on the command path, set `PHP_BIN` to the PHP binary (for example MAMP's) before running it.
 
 The MySQL integration run empties every table in its database, so it refuses any database name other than `auction_eight_test`:
 

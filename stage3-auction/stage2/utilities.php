@@ -103,6 +103,14 @@ function watcher_outcome($auction) {
   }
 }
 
+// rating_stars:
+// A rating from 1 to 5 as filled and empty stars, with the number in words for screen readers.
+function rating_stars($stars) {
+  $stars = max(1, min(5, (int) $stars));
+  return '<span aria-hidden="true">' . str_repeat('★', $stars) . str_repeat('☆', 5 - $stars) . '</span>'
+    . '<span class="sr-only">' . $stars . ' out of 5 stars</span>';
+}
+
 // print_listing_li:
 // This function prints an HTML <li> element containing an auction listing
 // $outcome is optional: [badge text, badge class, note], shown under the description.

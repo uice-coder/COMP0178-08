@@ -115,11 +115,13 @@ def run(url, database):
         sports_id = scalar("SELECT categoryID FROM Category WHERE name='Sports'")
         assert f'<strong>Category:</strong> <a href="browse.php?cat={sports_id}">Sports</a>' in detail_page
         assert 'City bicycle' in request(guest, f'browse.php?cat={sports_id}')
-        assert '<strong>Seller:</strong> Alex R</li>' in detail_page
-        assert '<strong>Seller:</strong> Alex R (you)</li>' in request(seller, listing)
+        # The seller's name is followed by the average of their ratings; the demo starts with one rating of 4.
+        seller_line = lambda page: re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', re.search(r'<strong>Seller:</strong>.*?</li>', page, re.S).group(0))).strip()
+        assert seller_line(detail_page) == 'Seller: Alex R · ★ 4.0 out of 5 (1 rating)'
+        assert seller_line(request(seller, listing)) == 'Seller: Alex R (you) · ★ 4.0 out of 5 (1 rating)'
         assert '<strong>Condition:</strong> Used — good' in detail_page
         lamp_page = request(guest, 'listing.php?item_id=3')
-        assert '>Home &amp; Garden</a>' in lamp_page and '<strong>Seller:</strong> OakAndVinyl C</li>' in lamp_page
+        assert '>Home &amp; Garden</a>' in lamp_page and seller_line(lamp_page) == 'Seller: OakAndVinyl C · no ratings yet'
         done('detail form permissions and clean polling fragment')
 
         # The demo has 13 running auctions: ten on the first Browse page and three on the second.
@@ -470,6 +472,45 @@ def run(url, database):
         seller_list = request(seller, 'mylistings.php')
         assert 'To PixelFox B for £66.00. Payment received.' in seller_list and 'To PixelFox B for £35.00. Payment awaited.' in seller_list
         done('seller marks an order paid once; buyer sees it completed and is notified')
+
+        # Seller ratings. The demo starts with one: the rival's 4 stars for the paid desk organiser order.
+        assert '★ 4.0 out of 5 (1 rating)' in request(guest, 'listing.php?item_id=1')
+        assert 'no ratings yet' in request(guest, 'listing.php?item_id=3')  # Oak desk lamp, sold by the dual-role account
+        rival_orders = request(rival, 'myorders.php')
+        assert '4 out of 5 stars' in rival_orders and 'Well packed and posted the next day.' in rival_orders
+        assert 'Rate seller' not in rival_orders
+        buyer_orders = request(buyer, 'myorders.php')
+        # Only the paid bicycle order can be rated; the reading chair is still awaiting payment.
+        assert buyer_orders.count('Rate seller') == 1 and buyer_orders.count('After payment') == 1
+        rate = {'action': 'rate', 'order_id': order_id, 'stars': '5', 'comment': 'As described <b>thanks</b>',
+                'csrf_token': csrf_token(buyer_orders, 'myorders.php')}
+        request(guest, 'myorders.php', rate, expected=403)
+        request(buyer, 'myorders.php', rate | {'csrf_token': ''}, expected=403)
+        for stars in ['0', '6', 'five', '4.5', '']:
+            request(buyer, 'myorders.php', rate | {'stars': stars}, expected=400)
+        no_comment = {key: value for key, value in rate.items() if key != 'comment'}
+        request(buyer, 'myorders.php', no_comment | {'comment[]': 'x'}, expected=400)
+        assert 'at most 500 characters' in request(buyer, 'myorders.php', rate | {'comment': 'x' * 501}, expected=422)
+        unpaid_id = scalar('SELECT orderID FROM SaleOrder WHERE auctionID=6')
+        assert 'once the order is completed' in request(buyer, 'myorders.php', rate | {'order_id': unpaid_id}, expected=422)
+        rival_token = csrf_token(rival_orders, 'logout.php')
+        assert 'Order not found.' in request(rival, 'myorders.php', rate | {'csrf_token': rival_token}, expected=422)
+        seller_token = csrf_token(request(seller, 'myorders.php'), 'logout.php')
+        assert 'requires a buyer account' in request(seller, 'myorders.php', rate | {'csrf_token': seller_token}, expected=422)
+        assert scalar('SELECT COUNT(*) FROM Rating') == 1
+        done('rating endpoint checks token, stars, comment, payment and that the order is the buyer\'s own')
+        rated = request(buyer, 'myorders.php', rate)
+        assert 'Your rating has been saved.' in rated and 'Rate seller' not in rated and '5 out of 5 stars' in rated
+        assert 'As described &lt;b&gt;thanks&lt;/b&gt;' in rated and '<b>thanks</b>' not in rated
+        assert db.execute('SELECT stars, comment FROM Rating WHERE orderID=?', (order_id,)).fetchone() == (5, 'As described <b>thanks</b>')
+        assert 'already rated' in request(buyer, 'myorders.php', rate | {'stars': '1'}, expected=422)
+        assert scalar('SELECT COUNT(*) FROM Rating') == 2 and scalar('SELECT stars FROM Rating WHERE orderID=?', (order_id,)) == 5
+        seller_orders = request(seller, 'myorders.php')
+        assert '5 out of 5 stars' in seller_orders and 'As described &lt;b&gt;thanks' in seller_orders and 'Not rated yet' not in seller_orders
+        assert '★ 4.5 out of 5 (2 ratings)' in request(guest, 'listing.php?item_id=1')
+        assert 'The buyer of City bicycle rated you 5 out of 5.' in request(seller, 'notifications.php')
+        assert 'rated you 5 out of 5' not in request(rival, 'notifications.php')
+        done('a buyer rates the seller of a paid order once; both see it and the listing page shows the new average')
 
         # Browse, My Watchlist and Recommended each close an auction that is past its end time.
         def end_now(title):
