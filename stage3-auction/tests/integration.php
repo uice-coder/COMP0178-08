@@ -272,6 +272,34 @@ run_test('only owner may cancel and bids prevent cancellation',function()use($se
     $id2=$service->createAuction($sellerId,auction_data($category));$service->placeBid($buyerId,$id2,'20.00');
     rejects(fn()=>$service->cancelAuction($sellerId,$id2),'Auction with bids cancelled');
 });
+run_test('seller edits an unbid open listing and watchers are told; bids, other accounts and finished auctions block it',function()use($service,$pdo,$sellerId,$buyerId,$bothId,$category){
+    $pdo->exec("INSERT INTO Category (name,description) VALUES ('Edit target category','Second category for the edit test')");
+    $second=(int)$pdo->query("SELECT categoryID FROM Category WHERE name='Edit target category'")->fetchColumn();
+    $id=$service->createAuction($sellerId,auction_data($category,['title'=>'Edit me lamp','item_condition'=>'Used']));
+    $service->watch($buyerId,$id);
+    $before=count($service->notifications($buyerId));
+    $new=['title'=>'  Edited lamp  ','description'=>'A corrected description for the lamp.','item_condition'=>'','category_id'=>$second];
+    $service->updateAuction($sellerId,$id,$new);
+    $a=$service->auction($id);
+    check($a['title']==='Edited lamp' && $a['description']==='A corrected description for the lamp.' && $a['item_condition']===null && $a['category_id']===$second,'Edit was not saved');
+    check($a['starting_cents']===1000 && $a['reserve_cents']===1500 && $a['status']==='open' && $a['seller_id']===$sellerId,'Edit changed a price, the status or the seller');
+    $notices=$service->notifications($buyerId);
+    check(count($notices)===$before+1 && $notices[0]['kind']==='updated' && $notices[0]['message']==='Edited lamp was updated by its seller.','Watcher was not told about the edit');
+    $service->updateAuction($sellerId,$id,$new);
+    check(count($service->notifications($buyerId))===$before+1,'Saving without a change notified the watcher again');
+    rejects(fn()=>$service->updateAuction($bothId,$id,$new),'Another seller edited the listing');
+    rejects(fn()=>$service->updateAuction($buyerId,$id,$new),'A buyer edited the listing');
+    foreach([['title'=>'ab'],['description'=>'short'],['item_condition'=>str_repeat('x',101)],['category_id'=>999999]] as $bad) {
+        rejects(fn()=>$service->updateAuction($sellerId,$id,array_replace($new,$bad)),'Invalid edit accepted: '.json_encode(array_keys($bad)));
+    }
+    $service->placeBid($buyerId,$id,'10.00');
+    rejects(fn()=>$service->updateAuction($sellerId,$id,array_replace($new,['title'=>'After a bid'])),'Listing edited after its first bid');
+    $ended=$service->createAuction($sellerId,auction_data($category,['title'=>'Edit ended']));expire($pdo,$ended);
+    rejects(fn()=>$service->updateAuction($sellerId,$ended,array_replace($new,['title'=>'After the end'])),'Expired listing edited');
+    $gone=$service->createAuction($sellerId,auction_data($category,['title'=>'Edit cancelled']));$service->cancelAuction($sellerId,$gone);
+    rejects(fn()=>$service->updateAuction($sellerId,$gone,array_replace($new,['title'=>'After cancelling'])),'Cancelled listing edited');
+    check($service->auction($id)['title']==='Edited lamp' && $service->auction($ended)['title']==='Edit ended','A rejected edit changed a listing');
+});
 run_test('foreign keys prevent orphan bids',function()use($pdo,$buyerId){
     rejects(function()use($pdo,$buyerId){
         $s=$pdo->prepare('INSERT INTO Bid (auctionID,buyerID,amount,placedAt) VALUES (?,?,?,?)');

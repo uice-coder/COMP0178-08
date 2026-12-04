@@ -130,8 +130,8 @@ final class AuctionService {
             return $a;
         });
     }
-    public function createAuction(int $userId,array $input): int {
-        $this->requireUser($userId,'seller');
+    /** Checks the descriptive details of a listing and returns [title, description, condition or null, category ID]. */
+    private function listingDetails(array $input): array {
         $title=trim((string)($input['title']??'')); $description=trim((string)($input['description']??''));
         if(mb_strlen($title)<3 || mb_strlen($title)>200) throw new DomainException('Title must contain 3–200 characters.');
         if(mb_strlen($description)<10 || mb_strlen($description)>10000) throw new DomainException('Description must contain 10–10,000 characters.');
@@ -139,6 +139,11 @@ final class AuctionService {
         if(mb_strlen($condition)>100) throw new DomainException('Item condition must contain at most 100 characters.');
         $category=(int)($input['category_id']??0);
         if(!$this->one('SELECT categoryID FROM Category WHERE categoryID=?',[$category])) throw new DomainException('Choose an existing category.');
+        return [$title,$description,$condition===''?null:$condition,$category];
+    }
+    public function createAuction(int $userId,array $input): int {
+        $this->requireUser($userId,'seller');
+        [$title,$description,$condition,$category]=$this->listingDetails($input);
         $starting=self::cents((string)($input['starting_price']??''));
         $reserveInput=trim((string)($input['reserve_price']??''));
         $reserve=$reserveInput===''?null:self::cents($reserveInput);
@@ -147,7 +152,7 @@ final class AuctionService {
         $start=empty($input['starts_at'])?$this->now():$this->date((string)$input['starts_at']);
         $end=$this->date((string)($input['ends_at']??''));
         if($end<=$this->now() || $end<=$start) throw new DomainException('End time must be in the future and after the start.');
-        $this->run('INSERT INTO Auction(sellerID,categoryID,title,description,itemCondition,startingPrice,reservePrice,bidIncrement,startsAt,endsAt,status) VALUES(?,?,?,?,?,?,?,?,?,?,?)',[$userId,$category,$title,$description,$condition===''?null:$condition,self::decimal($starting),$reserve===null?null:self::decimal($reserve),self::decimal($increment),$start,$end,'open']);
+        $this->run('INSERT INTO Auction(sellerID,categoryID,title,description,itemCondition,startingPrice,reservePrice,bidIncrement,startsAt,endsAt,status) VALUES(?,?,?,?,?,?,?,?,?,?,?)',[$userId,$category,$title,$description,$condition,self::decimal($starting),$reserve===null?null:self::decimal($reserve),self::decimal($increment),$start,$end,'open']);
         return (int)$this->db->lastInsertId();
     }
     private function lockedAuction(int $id): array {
@@ -201,6 +206,20 @@ final class AuctionService {
                 if((int)$a['seller_id']===$userId) throw new DomainException('Your own auctions are already under My Listings.');
                 if(!$this->one('SELECT buyerID AS buyer_id FROM WatchlistEntry WHERE buyerID=? AND auctionID=?',[$userId,$auctionId])) $this->run('INSERT INTO WatchlistEntry(buyerID,auctionID,watchedAt) VALUES(?,?,?)',[$userId,$auctionId,$this->now()]);
             } else $this->run('DELETE FROM WatchlistEntry WHERE buyerID=? AND auctionID=?',[$userId,$auctionId]);
+        });
+    }
+    /** The seller corrects the title, description, condition or category. Allowed under the same rule as cancelling: open, not ended, no bids yet. */
+    public function updateAuction(int $userId,int $auctionId,array $input): void {
+        $this->requireUser($userId,'seller');
+        [$title,$description,$condition,$category]=$this->listingDetails($input);
+        $this->transaction(function()use($userId,$auctionId,$title,$description,$condition,$category){
+            $a=$this->lockedAuction($auctionId);
+            if((int)$a['seller_id']!==$userId) throw new DomainException('Only the seller can edit this auction.');
+            if($a['status']!=='open' || $a['ends_at']<=$this->now() || $this->topBid($auctionId)) throw new DomainException('Only an unbid, unexpired open auction can be edited.');
+            // Saving the form without a change writes nothing and notifies nobody.
+            if($title===$a['title'] && $description===$a['description'] && $condition===$a['item_condition'] && $category===(int)$a['category_id']) return;
+            $this->run('UPDATE Auction SET title=?,description=?,itemCondition=?,categoryID=? WHERE auctionID=?',[$title,$description,$condition,$category,$auctionId]);
+            foreach($this->all('SELECT buyerID AS buyer_id FROM WatchlistEntry WHERE auctionID=? ORDER BY buyerID',[$auctionId]) as $w) $this->notify((int)$w['buyer_id'],$auctionId,'updated',$title.' was updated by its seller.');
         });
     }
     public function cancelAuction(int $userId,int $auctionId): void {

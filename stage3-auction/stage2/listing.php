@@ -112,9 +112,11 @@ if(
   && $auction['ends_at'] > gmdate('Y-m-d H:i:s')
 ):
 ?>
-  <form method="POST" action="cancel_auction.php">
+  <!-- Until the first bid arrives, the seller can correct the listing or withdraw it. -->
+  <form method="POST" action="cancel_auction.php" class="mb-3">
     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="auction_id" value="<?= (int)$item_id ?>">
+    <a class="btn btn-outline-primary" href="edit_auction.php?item_id=<?= (int)$item_id ?>">Edit listing</a>
     <button type="submit" class="btn btn-danger">Cancel auction</button>
   </form>
 <?php endif; ?>

@@ -256,6 +256,40 @@ def run(url, database):
         assert 'My listings' not in request(buyer, 'mylistings.php')
         done('seller list shows running, sold and unsold outcomes for the seller\'s own auctions only')
 
+        # The seller corrects the new listing before anyone bids. The form shows the stored values, escaped.
+        assert f'href="edit_auction.php?item_id={new_id}"' in request(seller, f'listing.php?item_id={new_id}')
+        assert 'edit_auction.php' not in request(guest, f'listing.php?item_id={new_id}')
+        assert 'edit_auction.php' not in request(seller, listing)  # City bicycle already has bids
+        edit_page = request(seller, f'edit_auction.php?item_id={new_id}')
+        assert 'value="&lt;b&gt;HTTP listing&lt;/b&gt;"' in edit_page and 'value="&lt;i&gt;Used&lt;/i&gt;"' in edit_page
+        assert "<script>alert('x')</script>" not in edit_page and '<option value="1" selected>' in edit_page
+        books_cat = scalar("SELECT categoryID FROM Category WHERE name='Books'")
+        edit = {'auction_id': new_id, 'csrf_token': csrf_token(edit_page, 'edit_auction.php'), 'auctionTitle': 'HTTP listing, corrected',
+                'auctionDetails': 'A corrected description of the listing.', 'auctionCondition': '', 'auctionCategory': books_cat}
+        request(guest, 'edit_auction.php', edit, expected=403)
+        request(buyer, f'edit_auction.php?item_id={new_id}', expected=403)  # a buyer-only account
+        request(both, f'edit_auction.php?item_id={new_id}', expected=403)  # another seller
+        request(both, 'edit_auction.php', edit | {'csrf_token': both_token}, expected=422)
+        request(seller, 'edit_auction.php', edit | {'csrf_token': ''}, expected=403)
+        request(seller, 'edit_auction.php', edit | {'auction_id': 'bad'}, expected=400)
+        request(seller, 'edit_auction.php?item_id=bad', expected=400)
+        request(seller, 'edit_auction.php?item_id=999999', expected=404)
+        request(seller, 'edit_auction.php', {k: v for k, v in edit.items() if k != 'auctionTitle'} | {'auctionTitle[]': 'x'}, expected=400)
+        assert 'Title must contain' in request(seller, 'edit_auction.php', edit | {'auctionTitle': 'ab'}, expected=422)
+        request(seller, 'edit_auction.php', edit | {'auctionCategory': 999999}, expected=422)
+        request(seller, 'edit_auction.php', edit | {'auction_id': 1}, expected=422)  # City bicycle has bids
+        request(seller, 'edit_auction.php?item_id=1', expected=422)
+        unchanged = db.execute('SELECT title, itemCondition, categoryID, startingPrice, endsAt FROM Auction WHERE auctionID=?', (new_id,)).fetchone()
+        assert tuple(unchanged)[:3] == (item_title, '<i>Used</i>', 1)
+        done('edit endpoint checks role, ownership, token, ID, field types, values and existing bids')
+        edited = request(seller, 'edit_auction.php', edit)  # redirects to the listing
+        assert '<h1>HTTP listing, corrected</h1>' in edited and 'A corrected description of the listing.' in edited
+        assert f'<a href="browse.php?cat={books_cat}">Books</a>' in edited and 'Condition:' not in edited
+        saved = db.execute('SELECT title, itemCondition, categoryID, startingPrice, endsAt, status FROM Auction WHERE auctionID=?', (new_id,)).fetchone()
+        assert tuple(saved) == ('HTTP listing, corrected', None, books_cat) + tuple(unchanged)[3:] + ('open',)
+        assert 'HTTP listing, corrected' in request(guest, f'browse.php?cat={books_cat}')
+        done('an edit before the first bid is saved and leaves the prices and end time alone')
+
         cancel_page = request(seller, f'listing.php?item_id={new_id}')
         cancel_token = csrf_token(cancel_page, 'cancel_auction.php')
         cancel = {'auction_id': new_id, 'csrf_token': cancel_token}
