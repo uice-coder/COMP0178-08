@@ -34,7 +34,7 @@ The fixtures contain four synthetic accounts, five categories, seven auctions, f
 |---|---|---|
 | seller@example.test | Alex R | Seller |
 | buyer@example.test | PixelFox B | Buyer |
-| rival@example.test | Tayor S | Buyer |
+| rival@example.test | Taylor S | Buyer |
 | both@example.test | OakAndVinyl C | Buyer and seller |
 
 These accounts allow later cumulative stages to demonstrate the same records. Stage 1 itself has no login page or HTTP server entry point.

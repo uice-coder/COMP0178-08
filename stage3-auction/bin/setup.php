@@ -20,7 +20,7 @@ try {
         $password = 'DemoPass!2026';
         $seller=$service->register('Alex R','seller@example.test',$password,'seller');
         $buyer=$service->register('PixelFox B','buyer@example.test',$password,'buyer');
-        $rival=$service->register('Tayor S','rival@example.test',$password,'buyer');
+        $rival=$service->register('Taylor S','rival@example.test',$password,'buyer');
         $both=$service->register('OakAndVinyl C','both@example.test',$password,'both');
         $cats=[];foreach($service->categories() as $c) $cats[$c['name']]=$c['id'];
         $create=function($sellerId,$title,$description,$category,$start,$reserve,$days) use($service,$cats) {

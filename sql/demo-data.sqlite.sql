@@ -5,7 +5,7 @@
 INSERT INTO `User` (userID,email,firstName,lastName,passwordHash,createdAt) VALUES
  (1,'seller@example.test','Alex','R','$2y$12$Xcp59RvMBZgIHZifcazsrO/RvAsBkr.exYBhc1zIdDD7klcDaoCJC',datetime('now')),
  (2,'buyer@example.test','PixelFox','B','$2y$12$Xcp59RvMBZgIHZifcazsrO/RvAsBkr.exYBhc1zIdDD7klcDaoCJC',datetime('now')),
- (3,'rival@example.test','Tayor','S','$2y$12$Xcp59RvMBZgIHZifcazsrO/RvAsBkr.exYBhc1zIdDD7klcDaoCJC',datetime('now')),
+ (3,'rival@example.test','Taylor','S','$2y$12$Xcp59RvMBZgIHZifcazsrO/RvAsBkr.exYBhc1zIdDD7klcDaoCJC',datetime('now')),
  (4,'both@example.test','OakAndVinyl','C','$2y$12$Xcp59RvMBZgIHZifcazsrO/RvAsBkr.exYBhc1zIdDD7klcDaoCJC',datetime('now'));
 
 INSERT INTO Buyer (userID) VALUES (2),(3),(4);
