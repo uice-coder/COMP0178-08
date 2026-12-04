@@ -26,6 +26,8 @@ try {
         exit("Only buyers can access this page.");
     }
 
+    // Close auctions that have passed their end time before choosing what to recommend.
+    $service->settleDue();
     $recommendations = $service->recommendations((int)$_SESSION['userID']);
 } catch (Throwable $e) {
     http_response_code(500);

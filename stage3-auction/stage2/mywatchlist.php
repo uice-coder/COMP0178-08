@@ -26,6 +26,8 @@ try{
         exit('A buyer account is required to view your watchlist.');
     }
 
+    // Close auctions that have passed their end time before listing them.
+    $service->settleDue();
     $watchlist = $service->watchlist((int) $user['id']);
 
 } catch(Throwable $exception){

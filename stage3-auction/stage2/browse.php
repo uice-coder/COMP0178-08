@@ -3,7 +3,18 @@
 
 <?php
   require_once __DIR__ . "/db.php";
+  require_once __DIR__ . "/../src/AuctionService.php";
   $pdo=connect_db();
+
+  // Close auctions that have passed their end time. This is the page most visitors
+  // open, so winners and sellers get their order and notification without waiting
+  // for someone to open that listing.
+  try {
+    (new AuctionService($pdo))->settleDue();
+  } catch (Throwable $exception) {
+    // Browsing still works if closing fails; the next page load tries again.
+    error_log($exception->getMessage());
+  }
 
   $cat_stmt=$pdo->query("SELECT categoryID, name FROM Category ORDER By name ASC");
   $categories=$cat_stmt->fetchAll(PDO::FETCH_ASSOC);

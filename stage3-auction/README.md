@@ -72,7 +72,7 @@ What the demo data shows:
 
 ## Closing auctions and sending email
 
-- Due auctions are settled when someone opens a listing, My Bids, My Listings, the orders page or the notifications page.
+- Due auctions are settled when someone opens any page that shows auctions: Browse, a listing, My Bids, My Watchlist, Recommended, My Listings, My Orders or Notifications. Settling creates the order and the notifications, so a winner hears about it as soon as anyone visits the site.
 - To settle auctions when nobody is visiting, run `php bin/close-auctions.php` on a schedule.
 - Emails are queued in the `email_outbox` table. Nothing is sent unless `MAIL_TRANSPORT=smtp` and the SMTP settings are in `.env`, and you run `php bin/send-emails.php --send`.
 
@@ -131,13 +131,13 @@ Last verified on 4 December 2026 with PHP 8.5.11:
 | Integration, SQLite | 33 of 33 pass |
 | Integration, MySQL 26.7.0 | 36 of 36 pass (adds three tests for simultaneous bids and settlement) |
 | Email queue (`mail_worker.php`) | 9 of 9 pass, using a simulated sender |
-| Website (`http_stage2.py`) | 26 of 26 scenario groups pass |
+| Website (`http_stage2.py`) | 27 of 27 scenario groups pass |
 | Apache 2.4.67 (PHP through PHP-FPM) with MySQL, folder placed under the web root | Every page loads for a guest and the four demo accounts; everything outside `stage2/` returns 403 |
 | Real browser | The login pop-up opens, a bid placed in a second session appears on the listing page without a reload, a new bid changes the My Bids status from Outbid to Winning, the seller's Mark as paid button changes an order to Completed, and My Listings shows an outcome line for every auction |
 
 Not verified: MariaDB (the XAMPP default), XAMPP's and MAMP's own Apache and PHP builds, and delivery of real email.
 
-The website test starts its own PHP server on a local port with a temporary SQLite file. It covers valid bids, rejected amounts and invalid input, guests, missing form tokens, late bids, live updates read from a second session, the My Bids status before and after an auction closes, the outcome notifications for buyer and seller, the seller marking an order as paid, and the outcome shown on the seller list (including an auction that ends below its reserve). If `php` is not on the command path, set `PHP_BIN` to the PHP binary (for example MAMP's) before running it.
+The website test starts its own PHP server on a local port with a temporary SQLite file. It covers valid bids, rejected amounts and invalid input, guests, missing form tokens, late bids, live updates read from a second session, the My Bids status before and after an auction closes, the outcome notifications for buyer and seller, the seller marking an order as paid, the outcome shown on the seller list (including an auction that ends below its reserve), and Browse, My Watchlist and Recommended closing an auction that is past its end time. If `php` is not on the command path, set `PHP_BIN` to the PHP binary (for example MAMP's) before running it.
 
 The MySQL integration run empties every table in its database, so it refuses any database name other than `auction_eight_test`:
 

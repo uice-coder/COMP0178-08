@@ -322,6 +322,27 @@ def run(url, database):
         assert 'To PixelFox B for £66.00. Payment received.' in seller_list and 'To PixelFox B for £35.00. Payment awaited.' in seller_list
         done('seller marks an order paid once; buyer sees it completed and is notified')
 
+        # Browse, My Watchlist and Recommended each close an auction that is past its end time.
+        def end_now(title):
+            auction_id = scalar('SELECT auctionID FROM Auction WHERE title=?', (title,))
+            assert scalar('SELECT status FROM Auction WHERE auctionID=?', (auction_id,)) == 'open'
+            db.execute("UPDATE Auction SET endsAt=datetime('now', '-1 minute') WHERE auctionID=?", (auction_id,))
+            db.commit()
+            return auction_id
+        books_id = end_now('Database book collection')
+        assert 'Database book collection' not in request(guest, 'browse.php')
+        assert scalar('SELECT status FROM Auction WHERE auctionID=?', (books_id,)) == 'unsold'
+        assert 'Your auction Database book collection ended without a qualifying winning bid.' in request(seller, 'notifications.php')
+        lamp_id = end_now('Oak desk lamp')
+        request(buyer, 'mywatchlist.php')
+        assert scalar('SELECT status FROM Auction WHERE auctionID=?', (lamp_id,)) == 'sold'
+        assert scalar('SELECT COUNT(*) FROM SaleOrder WHERE auctionID=?', (lamp_id,)) == 1
+        racket_id = end_now('Tennis racket')
+        request(rival, 'recommendations.php')
+        assert scalar('SELECT status FROM Auction WHERE auctionID=?', (racket_id,)) == 'unsold'
+        assert scalar('SELECT COUNT(*) FROM SaleOrder WHERE auctionID=?', (racket_id,)) == 0
+        done('browse, watchlist and recommendations close auctions that are past their end time')
+
         request(buyer, 'logout.php', expected=405)
         request(buyer, 'logout.php', {'csrf_token': ''}, expected=403)
         logout_token = csrf_token(request(buyer, 'myorders.php'), 'logout.php')
