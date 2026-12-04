@@ -6,14 +6,24 @@
     header("Location: browse.php");
     exit;
   }
+
+  require_once __DIR__ . "/db.php";
+  require_once __DIR__ . "/../src/AuctionService.php";
+
+  // Close auctions that have passed their end time, so the outcome shown for each listing is final.
+  try {
+    $pdo=connect_db();
+    (new AuctionService($pdo))->settleDue();
+  } catch (Throwable $exception) {
+    error_log($exception->getMessage());
+    http_response_code(500);
+    exit("Your listings are temporarily unavailable. Please try again.");
+  }
 ?>
 
 <?php include_once("header.php")?>
 <?php require("utilities.php")?>
 
-<?php require_once __DIR__ . "/db.php";
-  $pdo=connect_db();
-?>
 <div class="container">
 
 <h2 class="my-3">My listings</h2>
@@ -26,16 +36,23 @@
   // the shared "utilities.php" where they can be shared by multiple files.
   
   
-  // Load this seller's auctions.
+  // Load this seller's auctions. The three extra LEFT JOINs find the order of a
+  // sold auction, its winning bid and the winner's name; they are NULL otherwise.
   $seller_id=$_SESSION["userID"];
 
   $stmt=$pdo->prepare(
     "SELECT Auction.*, COALESCE(b.highest_bid, startingPrice) AS current_price,
-            COALESCE(b.bid_count, 0) AS bid_count
+            COALESCE(b.bid_count, 0) AS bid_count,
+            SaleOrder.status AS order_status,
+            winner.firstName AS winner_first_name, winner.lastName AS winner_last_name
      FROM Auction LEFT JOIN (
        SELECT auctionID AS bid_auction_id, MAX(CAST(amount AS DECIMAL(10,2))) AS highest_bid,
               COUNT(*) AS bid_count FROM Bid GROUP BY auctionID
      ) b ON b.bid_auction_id = Auction.auctionID
+     LEFT JOIN SaleOrder ON SaleOrder.auctionID = Auction.auctionID
+     LEFT JOIN Bid winning_bid ON winning_bid.auctionID = SaleOrder.auctionID
+                              AND winning_bid.bidID = SaleOrder.winningBidID
+     LEFT JOIN `User` winner ON winner.userID = winning_bid.buyerID
      WHERE sellerID = :sellerID
      ORDER BY startsAt DESC"
   );
@@ -65,7 +82,8 @@
         $description,
         $current_price,
         $num_bids,
-        $end_date
+        $end_date,
+        seller_outcome($auction, $num_bids, $end_date)
       );
     } while($auction=$stmt->fetch(PDO::FETCH_ASSOC));
 

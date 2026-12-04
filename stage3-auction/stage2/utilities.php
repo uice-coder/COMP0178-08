@@ -21,9 +21,52 @@ function display_time_remaining($interval) {
 
 }
 
+// seller_outcome:
+// Works out what the seller's own list shows for one auction row:
+// [badge text, Bootstrap badge class, short note].
+function seller_outcome($auction, $num_bids, $end_time) {
+  $money = function ($amount) { return '£' . number_format((float) $amount, 2); };
+  $pence = function ($amount) { return (int) round((float) $amount * 100); };
+  $reserve = $auction['reservePrice'];
+  $highest = $auction['current_price'];
+  $reserve_met = $num_bids > 0 && ($reserve === null || $pence($highest) >= $pence($reserve));
+
+  if ($auction['status'] === 'open' && $end_time > new DateTime()) {
+    if ($num_bids == 0) {
+      $note = 'No bids yet.';
+    }
+    else if ($reserve === null) {
+      $note = '';
+    }
+    else if ($reserve_met) {
+      $note = 'Reserve of ' . $money($reserve) . ' met.';
+    }
+    else {
+      $note = 'Highest bid is below the reserve of ' . $money($reserve) . '.';
+    }
+    return ['Running', 'badge-primary', $note];
+  }
+  if ($auction['status'] === 'sold') {
+    $winner = trim($auction['winner_first_name'] . ' ' . $auction['winner_last_name']);
+    $payment = $auction['order_status'] === 'completed' ? 'Payment received.' : 'Payment awaited.';
+    return ['Sold', 'badge-success', 'To ' . $winner . ' for ' . $money($highest) . '. ' . $payment];
+  }
+  if ($auction['status'] === 'unsold') {
+    if ($num_bids == 0) {
+      return ['Not sold', 'badge-secondary', 'No bids.'];
+    }
+    return ['Not sold', 'badge-secondary', 'The highest bid of ' . $money($highest) . ' was below the reserve of ' . $money($reserve) . '.'];
+  }
+  if ($auction['status'] === 'cancelled') {
+    return ['Cancelled', 'badge-secondary', ''];
+  }
+  return ['Ended', 'badge-secondary', ''];
+}
+
 // print_listing_li:
 // This function prints an HTML <li> element containing an auction listing
-function print_listing_li($item_id, $title, $desc, $price, $num_bids, $end_time)
+// $outcome is optional: [badge text, badge class, note], shown under the description.
+function print_listing_li($item_id, $title, $desc, $price, $num_bids, $end_time, $outcome = null)
 {
   // Escape user content at output, after truncating complete UTF-8 characters.
   $safe_id = (int) $item_id;
@@ -56,10 +99,18 @@ function print_listing_li($item_id, $title, $desc, $price, $num_bids, $end_time)
     $time_remaining = display_time_remaining($time_to_end) . ' remaining';
   }
   
+  // Optional outcome line (used by the seller's own list)
+  $outcome_html = '';
+  if (is_array($outcome)) {
+    $outcome_html = '<div class="mt-2"><span class="badge ' . htmlspecialchars($outcome[1], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '">'
+      . htmlspecialchars($outcome[0], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</span> '
+      . htmlspecialchars($outcome[2], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</div>';
+  }
+
   // Print HTML
   echo('
     <li class="list-group-item d-flex justify-content-between">
-    <div class="p-2 mr-5"><h5><a href="listing.php?item_id=' . $safe_id . '">' . $safe_title . '</a></h5>' . $safe_description . '</div>
+    <div class="p-2 mr-5"><h5><a href="listing.php?item_id=' . $safe_id . '">' . $safe_title . '</a></h5>' . $safe_description . $outcome_html . '</div>
     <div class="text-center text-nowrap"><span style="font-size: 1.5em">£' . number_format($price, 2) . '</span><br/>' . $num_bids . $bid . '<br/>' . $time_remaining . '</div>
   </li>'
   );

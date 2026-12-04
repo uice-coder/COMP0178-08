@@ -185,6 +185,16 @@ def run(url, database):
             assert '<b>HTTP listing</b>' not in page
             assert "<script>alert('x')</script>" not in page
         done('stored HTML is escaped in browse, seller list and detail')
+        seller_list = request(seller, 'mylistings.php')
+        assert 'Highest bid is below the reserve of £65.00.' in seller_list  # City bicycle, highest bid £51
+        assert 'Reserve of £30.00 met.' in seller_list  # Compact film camera
+        assert 'No bids yet.' in seller_list  # Database book collection
+        assert '>Sold</span> To PixelFox B for £35.00. Payment awaited.' in seller_list
+        assert '>Not sold</span> No bids.' in seller_list and '>Cancelled<' not in seller_list
+        both_list = request(both, 'mylistings.php')
+        assert 'Reserve of £15.00 met.' in both_list and 'City bicycle' not in both_list
+        assert 'My listings' not in request(buyer, 'mylistings.php')
+        done('seller list shows running, sold and unsold outcomes for the seller\'s own auctions only')
 
         cancel_page = request(seller, f'listing.php?item_id={new_id}')
         cancel_token = csrf_token(cancel_page, 'cancel_auction.php')
@@ -199,7 +209,26 @@ def run(url, database):
         assert 'Auction cancelled.' in request(seller, 'cancel_auction.php', cancel)
         assert scalar('SELECT status FROM Auction WHERE auctionID=?', (new_id,)) == 'cancelled'
         assert scalar('SELECT COUNT(*) FROM SaleOrder WHERE auctionID=?', (new_id,)) == 0
+        assert '>Cancelled<' in request(seller, 'mylistings.php')
         done('unbid auction cancellation persists without creating an order')
+
+        # A listing whose only bid stays under its reserve must end as not sold.
+        reserve_title = 'HTTP reserve listing'
+        assert 'Auction successfully created!' in request(seller, 'create_auction_result.php', create | {
+            'csrf_token': create_token, 'auctionTitle': reserve_title, 'auctionReservePrice': '50.00'})
+        reserve_id = scalar('SELECT auctionID FROM Auction WHERE title=?', (reserve_title,))
+        reserve_page = request(rival, f'listing.php?item_id={reserve_id}')
+        low_bid = {'auction_id': reserve_id, 'amount': '10.00', 'csrf': csrf_token(reserve_page, 'place_bid.php', 'csrf')}
+        assert 'Your bid was placed.' in request(rival, 'place_bid.php', low_bid)
+        assert 'Highest bid is below the reserve of £50.00.' in request(seller, 'mylistings.php')
+        db.execute("UPDATE Auction SET startsAt=datetime('now', '-2 hours'), endsAt=datetime('now', '-1 minute') WHERE auctionID=?", (reserve_id,))
+        db.commit()
+        # Opening the seller list closes the due auction before showing it.
+        assert 'The highest bid of £10.00 was below the reserve of £50.00.' in request(seller, 'mylistings.php')
+        assert scalar('SELECT status FROM Auction WHERE auctionID=?', (reserve_id,)) == 'unsold'
+        assert scalar('SELECT COUNT(*) FROM SaleOrder WHERE auctionID=?', (reserve_id,)) == 0
+        assert '>Not sold<' in request(rival, 'mybids.php')
+        done('a bid below the reserve ends as not sold on the seller list and in My Bids')
 
         assert '>Outbid<' not in request(rival, 'mybids.php')
         initial = request(rival, listing + '&refresh=1')
@@ -220,7 +249,8 @@ def run(url, database):
         assert '£66.00' in request(buyer, 'mybids.php')
         rival_bids = request(rival, 'mybids.php')
         assert '>Outbid<' in rival_bids and 'Bid £67.00 or more to lead.' in rival_bids
-        assert '£66.00' in request(seller, 'mylistings.php')
+        seller_list = request(seller, 'mylistings.php')
+        assert '£66.00' in seller_list and 'Reserve of £65.00 met.' in seller_list
         assert '£66.00' in request(guest, 'browse.php?order_by=pricehigh')
         done('accepted bid, independent-session polling and consistent prices')
 
@@ -288,6 +318,8 @@ def run(url, database):
         assert '>Completed<' in request(buyer, 'myorders.php')
         assert 'The seller confirmed your payment of £66.00 for City bicycle' in request(buyer, 'notifications.php')
         assert 'confirmed your payment' not in request(rival, 'notifications.php')
+        seller_list = request(seller, 'mylistings.php')
+        assert 'To PixelFox B for £66.00. Payment received.' in seller_list and 'To PixelFox B for £35.00. Payment awaited.' in seller_list
         done('seller marks an order paid once; buyer sees it completed and is notified')
 
         request(buyer, 'logout.php', expected=405)
