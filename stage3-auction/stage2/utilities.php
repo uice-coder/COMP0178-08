@@ -63,10 +63,31 @@ function seller_outcome($auction, $num_bids, $end_time) {
   return ['Ended', 'badge-secondary', ''];
 }
 
+// finished_outcome:
+// How a finished auction ended, for anyone looking at it: used by the Browse list of finished auctions.
+// Returns [badge text, badge class, note] for print_listing_li.
+// The reserve price itself is not shown: only the seller sees it.
+function finished_outcome($status, $price, $num_bids) {
+  if ($status === 'sold') {
+    return ['Sold', 'badge-success', 'Sold for £' . number_format((float) $price, 2) . '.'];
+  }
+  if ($status === 'unsold') {
+    if ($num_bids == 0) {
+      return ['Not sold', 'badge-secondary', 'No bids.'];
+    }
+    return ['Not sold', 'badge-secondary', 'The reserve price was not met.'];
+  }
+  if ($status === 'cancelled') {
+    return ['Cancelled', 'badge-secondary', 'The seller cancelled this auction.'];
+  }
+  // Past its end time and not closed yet.
+  return ['Ended', 'badge-secondary', ''];
+}
+
 // watcher_outcome:
 // What a buyer sees on My Watchlist once a watched auction is no longer running.
 // Returns [badge text, badge class, note] for print_listing_li, or null while the auction is running.
-// The reserve price itself is not shown: only the seller sees it.
+// The two lines about the buyer's own result are written here; the rest is the same as for any visitor.
 function watcher_outcome($auction) {
   $price = '£' . number_format($auction['current_cents'] / 100, 2);
 
@@ -77,22 +98,16 @@ function watcher_outcome($auction) {
       return ['Won', 'badge-success', 'You won it for ' . $price . '. It is under My Orders.'];
     case 'sold':
       return ['Sold', 'badge-secondary', 'Sold to another buyer for ' . $price . '.'];
-    case 'unsold':
-      if ($auction['bid_count'] == 0) {
-        return ['Not sold', 'badge-secondary', 'No bids.'];
-      }
-      return ['Not sold', 'badge-secondary', 'The reserve price was not met.'];
-    case 'cancelled':
-      return ['Cancelled', 'badge-secondary', 'The seller cancelled this auction.'];
     default:
-      return ['Ended', 'badge-secondary', ''];
+      return finished_outcome($auction['status'], $auction['current_cents'] / 100, $auction['bid_count']);
   }
 }
 
 // print_listing_li:
 // This function prints an HTML <li> element containing an auction listing
 // $outcome is optional: [badge text, badge class, note], shown under the description.
-function print_listing_li($item_id, $title, $desc, $price, $num_bids, $end_time, $outcome = null)
+// $category is optional: the category name, shown under the title.
+function print_listing_li($item_id, $title, $desc, $price, $num_bids, $end_time, $outcome = null, $category = null)
 {
   // Escape user content at output, after truncating complete UTF-8 characters.
   $safe_id = (int) $item_id;
@@ -137,10 +152,16 @@ function print_listing_li($item_id, $title, $desc, $price, $num_bids, $end_time,
       . htmlspecialchars($outcome[2], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</div>';
   }
 
+  // Optional category line (used by the Browse list)
+  $category_html = '';
+  if (is_string($category) && $category !== '') {
+    $category_html = '<div class="small text-muted mb-1">Category: ' . htmlspecialchars($category, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</div>';
+  }
+
   // Print HTML
   echo('
     <li class="list-group-item d-flex justify-content-between">
-    <div class="p-2 mr-5"><h5><a href="listing.php?item_id=' . $safe_id . '">' . $safe_title . '</a></h5>' . $safe_description . $outcome_html . '</div>
+    <div class="p-2 mr-5"><h5><a href="listing.php?item_id=' . $safe_id . '">' . $safe_title . '</a></h5>' . $category_html . $safe_description . $outcome_html . '</div>
     <div class="text-center text-nowrap"><span style="font-size: 1.5em">£' . number_format($price, 2) . '</span><br/>' . $num_bids . $bid . '<br/>' . $time_remaining . '</div>
   </li>'
   );

@@ -43,6 +43,9 @@
     $ordering = $_GET['order_by'];
   }
   
+  // Running auctions are listed by default; "finished" lists the ones that sold, did not sell or were cancelled.
+  $show = ($_GET['show'] ?? 'running') === 'finished' ? 'finished' : 'running';
+
   if (!isset($_GET['page'])) {
     $curr_page = 1;
   }
@@ -65,7 +68,7 @@
      (GET method of passing data to a page). -->
 <form method="get" action="browse.php">
   <div class="row">
-    <div class="col-md-5 pr-0">
+    <div class="col-md-4 pr-0">
       <div class="form-group">
         <label for="keyword" class="sr-only">Search keyword:</label>
 	    <div class="input-group">
@@ -79,7 +82,16 @@
         </div>
       </div>
     </div>
-    <div class="col-md-3 pr-0">
+    <div class="col-md-2 pr-0">
+      <div class="form-group">
+        <label for="show" class="sr-only">Show:</label>
+        <select class="form-control" id="show" name="show">
+          <option value="running"<?php if($show==="running") echo " selected"; ?>>Running auctions</option>
+          <option value="finished"<?php if($show==="finished") echo " selected"; ?>>Finished auctions</option>
+        </select>
+      </div>
+    </div>
+    <div class="col-md-2 pr-0">
       <div class="form-group">
         <label for="cat" class="sr-only">Search within:</label>
         <select class="form-control" id="cat" name="cat">
@@ -125,11 +137,16 @@
 <?php
   // Build the search query from the keyword, category and ordering above.
   //Default: show auctions that are open and have not ended
-  $where=" WHERE status='open' AND endsAt>CURRENT_TIMESTAMP";
+  if($show==="finished"){
+    $where=" WHERE (Auction.status<>'open' OR Auction.endsAt<=CURRENT_TIMESTAMP)";
+  }
+  else{
+    $where=" WHERE Auction.status='open' AND Auction.endsAt>CURRENT_TIMESTAMP";
+  }
   $params=[];
 
   if($keyword!==""){
-    $where .=" AND (title LIKE :keyword1 OR description LIKE :keyword2)";
+    $where .=" AND (Auction.title LIKE :keyword1 OR Auction.description LIKE :keyword2)";
     $params["keyword1"]="%" . $keyword ."%";
     $params["keyword2"]="%" . $keyword ."%";
   }
@@ -138,7 +155,7 @@
     $category_id=filter_var($category, FILTER_VALIDATE_INT);
 
     if($category_id!==false && $category_id>0){
-      $where .=" AND categoryID =:category";
+      $where .=" AND Auction.categoryID =:category";
       $params["category"]=$category_id;
     }
     else{
@@ -169,9 +186,10 @@
   $curr_page=min($curr_page,$max_page);
   $offset=($curr_page-1) * $results_per_page;
 
-  $sql="SELECT Auction.*, COALESCE(b.highest_bid, startingPrice) AS current_price,
+  // Category is joined so that each row can show its category name.
+  $sql="SELECT Auction.*, c.name AS category_name, COALESCE(b.highest_bid, startingPrice) AS current_price,
           COALESCE(b.bid_count, 0) AS bid_count
-        FROM Auction LEFT JOIN (
+        FROM Auction JOIN Category c ON c.categoryID = Auction.categoryID LEFT JOIN (
           SELECT auctionID AS bid_auction_id, MAX(CAST(amount AS DECIMAL(10,2))) AS highest_bid,
                  COUNT(*) AS bid_count FROM Bid GROUP BY auctionID
         ) b ON b.bid_auction_id = Auction.auctionID" . $where . $sort;
@@ -199,8 +217,11 @@
     $num_bids=(int)$auction["bid_count"];
     $end_date=new DateTime($auction["endsAt"]);
 
+    // A finished auction also gets a badge and a note saying how it ended.
+    $outcome=$show==="finished" ? finished_outcome($auction["status"], $current_price, $num_bids) : null;
+
     // This uses a function defined in utilities.php
-    print_listing_li($item_id, $title, $description, $current_price, $num_bids, $end_date);
+    print_listing_li($item_id, $title, $description, $current_price, $num_bids, $end_date, $outcome, $auction["category_name"]);
   }
 ?>
 
@@ -218,7 +239,8 @@
   $querystring = http_build_query([
     "keyword"=>$keyword,
     "cat"=>$category,
-    "order_by"=>$ordering]);
+    "order_by"=>$ordering,
+    "show"=>$show]);
   
   $querystring .="&amp;";
 

@@ -146,6 +146,33 @@ def run(url, database):
         request(seller, 'recommendations.php', expected=403)
         done('collaborative recommendation rendering and seller restriction')
 
+        # Browse rows name their category, and "Finished auctions" lists ended auctions with how each one ended.
+        def browse_row(page, title):
+            start = page.index(title)
+            return page[start:page.index('</li>', start)]
+        running = request(guest, 'browse.php?order_by=date')
+        assert 'Category: Sports' in browse_row(running, 'City bicycle') and 'badge' not in browse_row(running, 'City bicycle')
+        assert 'Completed demo' not in running and 'Cancelled demo' not in running
+        assert '<option value="running" selected>' in running
+        finished = request(guest, 'browse.php?show=finished')
+        assert '<option value="finished" selected>' in finished and 'City bicycle' not in finished
+        assert finished.count('<li class="list-group-item') == 5
+        assert '<span class="badge badge-success">Sold</span> Sold for £35.00.' in browse_row(finished, 'Completed demo: reading chair')
+        assert 'Category: Home &amp; Garden' in browse_row(finished, 'Completed demo: reading chair')
+        assert '<span class="badge badge-secondary">Not sold</span> No bids.' in browse_row(finished, 'Completed demo: antique print')
+        assert '<span class="badge badge-secondary">Not sold</span> The reserve price was not met.' in browse_row(finished, 'Completed demo: record player')
+        stove = browse_row(finished, 'Cancelled demo: camping stove')
+        assert '<span class="badge badge-secondary">Cancelled</span>' in stove and 'This auction was cancelled' in stove
+        # The record player's £60 reserve is not shown, and the page links keep the choice.
+        assert '£60.00' not in finished and 'show=finished&amp;page=1' in finished
+        electronics_id = scalar("SELECT categoryID FROM Category WHERE name='Electronics'")
+        finished_electronics = request(guest, f'browse.php?show=finished&cat={electronics_id}')
+        assert 'Completed demo: record player' in finished_electronics and 'Completed demo: reading chair' not in finished_electronics
+        finished_search = request(guest, 'browse.php?show=finished&keyword=stove')
+        assert finished_search.count('<li class="list-group-item') == 1 and 'Cancelled demo: camping stove' in finished_search
+        assert 'City bicycle' in request(guest, 'browse.php?show=anything&keyword=bicycle')
+        done('browse rows show their category, and finished auctions can be listed with their outcome')
+
         # The initial buyer watches the bicycle and camera, and four finished auctions. Rival watches none of them.
         watch_page = request(buyer, 'mywatchlist.php')
         assert 'Compact film camera' in watch_page and 'Oak desk lamp' not in watch_page
