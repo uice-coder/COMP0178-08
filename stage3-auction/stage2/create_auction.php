@@ -113,6 +113,18 @@ include_once("header.php");
           </div>
         </div>
         <div class="form-group row">
+          <label for="auctionBuyNowPrice" class="col-sm-2 col-form-label text-right">Buy-now price</label>
+          <div class="col-sm-10">
+            <div class="input-group">
+              <div class="input-group-prepend">
+                <span class="input-group-text">£</span>
+              </div>
+              <input type="number" class="form-control" id="auctionBuyNowPrice" name="auctionBuyNowPrice" min="0.01" step="0.01">
+            </div>
+            <small id="buyNowPriceHelp" class="form-text text-muted">Optional. A buyer can pay this price to buy the item at once, which ends the auction. It must be higher than the starting price and at least the reserve price.</small>
+          </div>
+        </div>
+        <div class="form-group row">
           <label for="auctionEndDate" class="col-sm-2 col-form-label text-right">End date</label>
           <div class="col-sm-10">
             <input type="datetime-local" class="form-control" id="auctionEndDate" name="auctionEndDate" required>

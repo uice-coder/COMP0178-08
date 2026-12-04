@@ -61,6 +61,7 @@ final class AuctionService {
     private function auctionColumns(string $alias='a'): string {
         return "$alias.auctionID AS id,$alias.sellerID AS seller_id,$alias.categoryID AS category_id,$alias.title,$alias.description,
             $alias.itemCondition AS item_condition,$alias.startingPrice AS starting_cents,$alias.reservePrice AS reserve_cents,
+            $alias.buyNowPrice AS buy_now_cents,
             $alias.bidIncrement AS increment_cents,$alias.startsAt AS starts_at,$alias.endsAt AS ends_at,$alias.status";
     }
     public function user(int $id): ?array {
@@ -125,7 +126,7 @@ final class AuctionService {
     private function enrich(array $a): array {
         foreach(['id','seller_id','category_id','bid_count'] as $k) $a[$k]=(int)$a[$k];
         foreach(['starting_cents','increment_cents','current_cents'] as $k) $a[$k]=self::storedCents($a[$k]);
-        $a['reserve_cents']=$a['reserve_cents']===null?null:self::storedCents($a['reserve_cents']);
+        foreach(['reserve_cents','buy_now_cents'] as $k) $a[$k]=$a[$k]===null?null:self::storedCents($a[$k]);
         $a['leading_buyer_id']=$a['leading_buyer_id']===null?null:(int)$a['leading_buyer_id'];
         $a['min_bid_cents']=$a['bid_count']?$a['current_cents']+$a['increment_cents']:$a['starting_cents'];
         return $a;
@@ -166,7 +167,11 @@ final class AuctionService {
                     b.amount AS winning_cents
                 FROM SaleOrder o JOIN Bid b ON b.auctionID=o.auctionID AND b.bidID=o.winningBidID JOIN `User` u ON u.userID=b.buyerID
                 WHERE o.auctionID=?',[$id]);
-            if($a['order']) $a['order']['winning_cents']=self::storedCents($a['order']['winning_cents']);
+            if($a['order']) {
+                $a['order']['winning_cents']=self::storedCents($a['order']['winning_cents']);
+                // Ordinary bids stay below the buy-now price, so a winning bid at that price is a buy-now purchase.
+                $a['order']['bought_now']=$a['order']['winning_cents']===$a['buy_now_cents'];
+            }
             $a['seller_rating']=$this->sellerRating($a['seller_id']);
             return $a;
         });
@@ -190,21 +195,25 @@ final class AuctionService {
         $reserve=$reserveInput===''?null:self::cents($reserveInput);
         $increment=self::cents((string)($input['bid_increment']??'1.00'));
         if($reserve!==null && $reserve<$starting) throw new DomainException('Reserve must be at least the starting price.');
+        $buyNowInput=trim((string)($input['buy_now_price']??''));
+        $buyNow=$buyNowInput===''?null:self::cents($buyNowInput);
+        if($buyNow!==null && $buyNow<=$starting) throw new DomainException('Buy-now price must be higher than the starting price.');
+        if($buyNow!==null && $reserve!==null && $buyNow<$reserve) throw new DomainException('Buy-now price must be at least the reserve price.');
         $start=empty($input['starts_at'])?$this->now():$this->date((string)$input['starts_at']);
         $end=$this->date((string)($input['ends_at']??''));
         if($end<=$this->now() || $end<=$start) throw new DomainException('End time must be in the future and after the start.');
         $this->run('INSERT INTO Auction(sellerID,categoryID,title,description,itemCondition,
-                startingPrice,reservePrice,bidIncrement,startsAt,endsAt,status)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                startingPrice,reservePrice,buyNowPrice,bidIncrement,startsAt,endsAt,status)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
             [$userId,$category,$title,$description,$condition,self::decimal($starting),$reserve===null?null:self::decimal($reserve),
-             self::decimal($increment),$start,$end,'open']);
+             $buyNow===null?null:self::decimal($buyNow),self::decimal($increment),$start,$end,'open']);
         return (int)$this->db->lastInsertId();
     }
     private function lockedAuction(int $id): array {
         $a=$this->one('SELECT '.$this->auctionColumns().' FROM Auction a WHERE a.auctionID=?'.($this->mysql()?' FOR UPDATE':''),[$id]);
         if(!$a) throw new DomainException('Auction not found.');
         foreach(['starting_cents','increment_cents'] as $key) $a[$key]=self::storedCents($a[$key]);
-        $a['reserve_cents']=$a['reserve_cents']===null?null:self::storedCents($a['reserve_cents']);
+        foreach(['reserve_cents','buy_now_cents'] as $key) $a[$key]=$a[$key]===null?null:self::storedCents($a[$key]);
         return $a;
     }
     private function topBid(int $id): ?array {
@@ -236,6 +245,11 @@ final class AuctionService {
             if($a['starts_at']>$now) throw new DomainException('This auction has not started yet.');
             $top=$this->topBid($auctionId);
             $min=$top?(int)$top['amount_cents']+(int)$a['increment_cents']:(int)$a['starting_cents'];
+            // Ordinary bids stay below the buy-now price. Once the lowest allowed bid would reach it, only Buy now is left.
+            if($a['buy_now_cents']!==null && max($cents,$min)>=$a['buy_now_cents']) {
+                $price=number_format($a['buy_now_cents']/100,2,'.','');
+                throw new DomainException('Bids must stay below the buy-now price of £'.$price.'. Use Buy now to buy this item at that price.');
+            }
             if($cents<$min) throw new DomainException('Bid at least £'.number_format($min/100,2,'.','').'.');
             $this->run('INSERT INTO Bid(auctionID,buyerID,amount,placedAt) VALUES(?,?,?,?)',[$auctionId,$userId,self::decimal($cents),$now]);
             $bidId=(int)$this->db->lastInsertId();
@@ -301,29 +315,60 @@ final class AuctionService {
                 $top=$this->topBid((int)$a['id']);
                 $sold=$top && ($a['reserve_cents']===null || (int)$top['amount_cents']>=(int)$a['reserve_cents']);
                 $this->run('UPDATE Auction SET status=? WHERE auctionID=?',[$sold?'sold':'unsold',$a['id']]);
-                $people=[(int)$a['seller_id']=>true];
                 if($sold) {
                     $this->run("INSERT INTO SaleOrder(auctionID,winningBidID,status,createdAt) VALUES(?,?,'awaiting_payment',?)",
                         [$a['id'],$top['id'],$this->now()]);
-                    $people[(int)$top['buyer_id']]=true;
                 }
-                // The seller, the winner, every bidder and every watcher hear the outcome, each of them once.
-                $involved=$this->all('SELECT DISTINCT buyerID AS buyer_id FROM Bid WHERE auctionID=?
-                    UNION SELECT buyerID AS buyer_id FROM WatchlistEntry WHERE auctionID=?',[$a['id'],$a['id']]);
-                foreach($involved as $r) $people[(int)$r['buyer_id']]=true;
-                ksort($people);
-                $result=$sold?' sold for £'.number_format((int)$top['amount_cents']/100,2,'.','').'.':' ended without a qualifying winning bid.';
-                foreach(array_keys($people) as $uid) {
-                    $outcome=$sold?'sold':'unsold';
-                    $message=$a['title'].$result;
-                    if($sold && $uid===(int)$top['buyer_id']) { $outcome='won';$message='You won! '.$message; }
-                    elseif($uid===(int)$a['seller_id']) $message='Your auction '.$message;
-                    $this->notify($uid,(int)$a['id'],$outcome,$message);
-                }
+                $this->announceOutcome($a,$sold?$top:null);
                 return 1;
             });
         }
         return $count;
+    }
+    /** Tells the seller, the winner, every bidder and every watcher how an auction ended, each of them once. */
+    private function announceOutcome(array $a,?array $winningBid,bool $boughtNow=false): void {
+        $people=[(int)$a['seller_id']=>true];
+        if($winningBid) $people[(int)$winningBid['buyer_id']]=true;
+        $involved=$this->all('SELECT DISTINCT buyerID AS buyer_id FROM Bid WHERE auctionID=?
+            UNION SELECT buyerID AS buyer_id FROM WatchlistEntry WHERE auctionID=?',[$a['id'],$a['id']]);
+        foreach($involved as $r) $people[(int)$r['buyer_id']]=true;
+        ksort($people);
+        $result=' ended without a qualifying winning bid.';
+        if($winningBid) $result=' sold for £'.number_format((int)$winningBid['amount_cents']/100,2,'.','').($boughtNow?' with Buy now.':'.');
+        foreach(array_keys($people) as $uid) {
+            $outcome=$winningBid?'sold':'unsold';
+            $message=$a['title'].$result;
+            if($winningBid && $uid===(int)$winningBid['buyer_id']) { $outcome='won';$message=($boughtNow?'You bought it! ':'You won! ').$message; }
+            elseif($uid===(int)$a['seller_id']) $message='Your auction '.$message;
+            $this->notify($uid,(int)$a['id'],$outcome,$message);
+        }
+    }
+    /**
+     * A buyer pays the seller's buy-now price. The purchase is stored as the winning bid, and the auction is sold
+     * and its order created in the same transaction, so only one buyer can get the item. Returns the order ID.
+     */
+    public function buyNow(int $userId,int $auctionId): int {
+        $this->requireUser($userId,'buyer');
+        return $this->transaction(function()use($userId,$auctionId){
+            // The auction row stays locked until the sale is written: a second buyer, or a bid, waits and then finds it sold.
+            $a=$this->lockedAuction($auctionId);$now=$this->now();
+            if((int)$a['seller_id']===$userId) throw new DomainException('You cannot buy your own item.');
+            if($a['status']!=='open' || $a['ends_at']<=$now) throw new DomainException('This auction has ended.');
+            if($a['starts_at']>$now) throw new DomainException('This auction has not started yet.');
+            if($a['buy_now_cents']===null) throw new DomainException('This auction has no buy-now price.');
+            // Every ordinary bid is below the buy-now price, so this bid is the highest.
+            $this->run('INSERT INTO Bid(auctionID,buyerID,amount,placedAt) VALUES(?,?,?,?)',
+                [$auctionId,$userId,self::decimal($a['buy_now_cents']),$now]);
+            $bidId=(int)$this->db->lastInsertId();
+            // The auction ends now, not at its planned end time. The end must stay after the start,
+            // so an auction bought in the second it started ends one second after its start.
+            $endedAt=$now>$a['starts_at']?$now:gmdate('Y-m-d H:i:s',strtotime($a['starts_at'].' UTC')+1);
+            $this->run("UPDATE Auction SET status='sold',endsAt=? WHERE auctionID=?",[$endedAt,$auctionId]);
+            $this->run("INSERT INTO SaleOrder(auctionID,winningBidID,status,createdAt) VALUES(?,?,'awaiting_payment',?)",[$auctionId,$bidId,$now]);
+            $orderId=(int)$this->db->lastInsertId();
+            $this->announceOutcome($a,['buyer_id'=>$userId,'amount_cents'=>$a['buy_now_cents']],true);
+            return $orderId;
+        });
     }
     public function notifications(int $userId): array {
         $this->requireUser($userId);

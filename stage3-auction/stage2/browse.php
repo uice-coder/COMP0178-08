@@ -220,8 +220,11 @@
     // A finished auction also gets a badge and a note saying how it ended.
     $outcome=$show==="finished" ? finished_outcome($auction["status"], $current_price, $num_bids) : null;
 
+    // A running auction that has a buy-now price shows it under the time remaining.
+    $buy_now=$show==="finished" ? null : $auction["buyNowPrice"];
+
     // This uses a function defined in utilities.php
-    print_listing_li($item_id, $title, $description, $current_price, $num_bids, $end_date, $outcome, $auction["category_name"]);
+    print_listing_li($item_id, $title, $description, $current_price, $num_bids, $end_date, $outcome, $auction["category_name"], $buy_now);
   }
 ?>
 

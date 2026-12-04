@@ -512,6 +512,83 @@ def run(url, database):
         assert 'rated you 5 out of 5' not in request(rival, 'notifications.php')
         done('a buyer rates the seller of a paid order once; both see it and the listing page shows the new average')
 
+        # Buy-now price. In the demo the tennis racket (£30.00) and the running shoes (£38.00), both Sports, have one.
+        sports = request(guest, 'browse.php?cat=4')
+        assert 'Buy now £30.00' in row(sports, 'Tennis racket') and 'Buy now £38.00' in row(sports, 'Trail running shoes, size 9')
+        assert 'Buy now £' not in request(guest, 'browse.php?cat=1')
+        assert 'name="auctionBuyNowPrice"' in request(seller, 'create_auction.php')
+        # On the create form the price is optional; it must be above the starting price and not below the reserve.
+        priced = create | {'csrf_token': create_token, 'auctionTitle': 'HTTP buy-now listing', 'auctionReservePrice': '15.00'}
+        auctions_before = scalar('SELECT COUNT(*) FROM Auction')
+        for price, message in [('10.00', 'higher than the starting price'), ('9.00', 'higher than the starting price'),
+                               ('abc', 'higher than the starting price'), ('14.99', 'at least the reserve price')]:
+            assert message in request(seller, 'create_auction_result.php', priced | {'auctionBuyNowPrice': price}), price
+        assert scalar('SELECT COUNT(*) FROM Auction') == auctions_before
+        assert 'Auction successfully created!' in request(seller, 'create_auction_result.php', priced | {'auctionBuyNowPrice': '40.00'})
+        buy_id = scalar("SELECT auctionID FROM Auction WHERE title='HTTP buy-now listing'")
+        assert scalar('SELECT buyNowPrice FROM Auction WHERE auctionID=?', (buy_id,)) == '40.00'
+        assert scalar('SELECT buyNowPrice IS NULL FROM Auction WHERE auctionID=?', (new_id,)) == 1
+        buy_listing = f'listing.php?item_id={buy_id}'
+        guest_view = request(guest, buy_listing)
+        assert 'Buy-now price: £40.00' in guest_view and 'action="buy_now.php"' not in guest_view
+        seller_view = request(seller, buy_listing)
+        assert 'Buy-now price: £40.00' in seller_view and 'action="buy_now.php"' not in seller_view
+        assert 'Buy now £40.00' in row(request(seller, 'mylistings.php'), 'HTTP buy-now listing')
+        rival_view = request(rival, buy_listing)
+        assert 'Buy now for £40.00' in rival_view and 'Below £40.00' in rival_view and 'max="39.99"' in rival_view
+        done('a buy-now price is validated on the create form and shown on Browse, the seller list and the listing page')
+
+        buy_token = csrf_token(rival_view, 'buy_now.php', 'csrf')
+        buy = {'auction_id': buy_id, 'csrf': buy_token}
+        request(rival, 'buy_now.php', expected=405)
+        request(guest, 'buy_now.php', buy, expected=403)
+        request(seller, 'buy_now.php', buy, expected=403)  # a seller-only account never gets the token
+        request(rival, 'buy_now.php', buy | {'csrf': ''}, expected=403)
+        request(rival, 'buy_now.php', buy | {'auction_id': 'abc'}, expected=400)
+        assert 'This auction has no buy-now price.' in request(rival, 'buy_now.php', buy | {'auction_id': 2})
+        shoes_id = scalar("SELECT auctionID FROM Auction WHERE title='Trail running shoes, size 9'")
+        both_token = csrf_token(request(both, buy_listing), 'buy_now.php', 'csrf')
+        assert 'You cannot buy your own item.' in request(both, 'buy_now.php', {'auction_id': shoes_id, 'csrf': both_token})
+        assert scalar("SELECT COUNT(*) FROM Auction WHERE status='sold' AND auctionID IN (?, ?, 2)", (buy_id, shoes_id)) == 0
+        # Ordinary bids stay below the buy-now price.
+        rival_bid = {'auction_id': buy_id, 'csrf': csrf_token(rival_view, 'place_bid.php', 'csrf')}
+        for amount in ('40.00', '55.00'):
+            assert 'Bids must stay below the buy-now price of £40.00.' in request(rival, 'place_bid.php', rival_bid | {'amount': amount})
+        assert 'Your bid was placed.' in request(rival, 'place_bid.php', rival_bid | {'amount': '39.99'})
+        # The next bid would be £40.99, past the buy-now price: the bid form is gone and only Buy now is left.
+        only_buy = request(buyer, buy_listing)
+        assert 'can only be bought now' in only_buy and 'action="place_bid.php"' not in only_buy and 'Buy now for £40.00' in only_buy
+        assert scalar('SELECT COUNT(*) FROM Bid WHERE auctionID=?', (buy_id,)) == 1
+        done('buy-now endpoint checks method, sign-in, token, ID, own items and auctions without a buy-now price; bids stay below the price')
+
+        bought = request(buyer, 'buy_now.php', {'auction_id': buy_id, 'csrf': csrf_token(only_buy, 'buy_now.php', 'csrf')})
+        assert 'You bought this item. It is under My Orders.' in bought
+        assert re.search(r'Sold to PixelFox B\s+for £40\.00 with Buy now\.', bought)
+        assert 'action="buy_now.php"' not in bought and 'Buy-now price:' not in bought and 'data-status="sold"' in bought
+        assert scalar('SELECT status FROM Auction WHERE auctionID=?', (buy_id,)) == 'sold'
+        # The auction ended at the sale, not at its planned end an hour later. (An auction bought in the
+        # second it was created ends one second after its start, because the end must stay after the start.)
+        assert scalar("SELECT endsAt <= datetime('now', '+1 second') FROM Auction WHERE auctionID=?", (buy_id,)) == 1
+        assert scalar('SELECT COUNT(*) FROM Bid WHERE auctionID=?', (buy_id,)) == 2
+        assert db.execute('SELECT b.buyerID, b.amount, o.status FROM SaleOrder o JOIN Bid b ON b.bidID=o.winningBidID WHERE o.auctionID=?',
+                          (buy_id,)).fetchall() == [(buyer_id, '40.00', 'awaiting_payment')]
+        # The rival still has the old page open: both of its buttons are refused now.
+        assert 'This auction has ended.' in request(rival, 'buy_now.php', buy)
+        assert 'This auction has ended.' in request(rival, 'place_bid.php', rival_bid | {'amount': '39.50'})
+        assert scalar('SELECT COUNT(*) FROM SaleOrder WHERE auctionID=?', (buy_id,)) == 1
+        assert scalar('SELECT COUNT(*) FROM Bid WHERE auctionID=?', (buy_id,)) == 2
+        assert 'HTTP buy-now listing' in request(buyer, 'myorders.php') and 'HTTP buy-now listing' in request(seller, 'myorders.php')
+        assert 'HTTP buy-now listing' not in request(rival, 'myorders.php')
+        assert 'You bought it! HTTP buy-now listing sold for £40.00 with Buy now.' in request(buyer, 'notifications.php')
+        assert 'Your auction HTTP buy-now listing sold for £40.00 with Buy now.' in request(seller, 'notifications.php')
+        rival_notices = request(rival, 'notifications.php')
+        assert 'HTTP buy-now listing sold for £40.00 with Buy now.' in rival_notices and 'You bought it!' not in rival_notices
+        finished_row = row(request(guest, 'browse.php?show=finished&keyword=buy-now'), 'HTTP buy-now listing')
+        assert 'Sold for £40.00.' in finished_row and 'This auction has ended' in finished_row and 'Buy now £' not in finished_row
+        assert 'HTTP buy-now listing' not in request(guest, 'browse.php?keyword=buy-now')
+        assert 'To PixelFox B for £40.00. Payment awaited.' in row(request(seller, 'mylistings.php'), 'HTTP buy-now listing')
+        done('buy now sells the item at once to one buyer; a later buyer and a later bid are refused, and everyone involved is notified')
+
         # Browse, My Watchlist and Recommended each close an auction that is past its end time.
         def end_now(title):
             auction_id = scalar('SELECT auctionID FROM Auction WHERE title=?', (title,))

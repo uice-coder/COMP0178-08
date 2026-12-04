@@ -85,12 +85,12 @@ run_test('registration persists a password hash and roles', function()use($pdo,$
     }
 });
 run_test('core tables and attributes match the expected schema',function()use($pdo){
-    // The group ER model, plus what was added afterwards: SaleOrder.completedAt and the Rating table.
+    // The group ER model, plus what was added afterwards: SaleOrder.completedAt, the Rating table and Auction.buyNowPrice.
     $expected=[
         'User'=>['userID','email','firstName','lastName','passwordHash','createdAt'],
         'Buyer'=>['userID'], 'Seller'=>['userID'],
         'Category'=>['categoryID','name','description'],
-        'Auction'=>['auctionID','sellerID','categoryID','title','description','itemCondition','startingPrice','reservePrice','bidIncrement','startsAt','endsAt','status'],
+        'Auction'=>['auctionID','sellerID','categoryID','title','description','itemCondition','startingPrice','reservePrice','buyNowPrice','bidIncrement','startsAt','endsAt','status'],
         'Bid'=>['bidID','auctionID','buyerID','amount','placedAt'],
         'WatchlistEntry'=>['buyerID','auctionID','watchedAt'],
         'SaleOrder'=>['orderID','auctionID','winningBidID','status','createdAt','completedAt'],
@@ -516,6 +516,100 @@ run_test('the buyer of a completed order rates its seller once, and the seller\'
     integrity_rejects(fn()=>$pdo->exec("UPDATE Rating SET stars=0 WHERE orderID=$first"),'Zero stars accepted');
     integrity_rejects(fn()=>$pdo->exec("INSERT INTO Rating(orderID,stars,createdAt) VALUES(999999,3,'2026-01-01 00:00:00')"),'Rating for a missing order accepted');
 });
+run_test('a buy-now price must be above the starting price and at least the reserve',function()use($service,$pdo,$sellerId,$category){
+    // auction_data starts at £10.00 with a reserve of £15.00.
+    $make=fn(array $changes)=>$service->createAuction($sellerId,auction_data($category,$changes));
+    foreach(['10.00','9.99','0','abc','12.345'] as $bad) rejects(fn()=>$make(['buy_now_price'=>$bad]),'Buy-now price '.$bad.' was accepted');
+    rejects(fn()=>$make(['buy_now_price'=>'14.99']),'Buy-now price below the reserve was accepted');
+    check($service->auction($make([]))['buy_now_cents']===null,'An auction without a buy-now price reported one');
+    $id=$make(['buy_now_price'=>'15']); // equal to the reserve is allowed
+    check($service->auction($id)['buy_now_cents']===1500,'Buy-now price was not stored');
+    check($service->auction($make(['reserve_price'=>'','buy_now_price'=>'10.01']))['buy_now_cents']===1001,'Buy-now price just above the start was refused');
+    $listed=array_values(array_filter($service->browse(),fn($a)=>$a['id']===$id));
+    check(count($listed)===1 && $listed[0]['buy_now_cents']===1500,'Browse did not carry the buy-now price');
+    // The database itself refuses a buy-now price at or below the start, or below the reserve.
+    integrity_rejects(fn()=>$pdo->exec("UPDATE Auction SET buyNowPrice='10.00' WHERE auctionID=$id"),'Buy-now price equal to the starting price accepted');
+    integrity_rejects(fn()=>$pdo->exec("UPDATE Auction SET buyNowPrice='14.00' WHERE auctionID=$id"),'Buy-now price below the reserve accepted');
+});
+run_test('buy now sells the auction at once and stores the purchase as the winning bid',function()use($service,$pdo,$sellerId,$buyerId,$buyer2Id,$bothId,$category){
+    $title='Buy now sale 61834';
+    $id=$service->createAuction($sellerId,auction_data($category,['title'=>$title,'buy_now_price'=>'50.00']));
+    $service->watch($bothId,$id,true);
+    $service->placeBid($buyer2Id,$id,'12.00');
+    // Ordinary bids stay below the buy-now price.
+    $capped=function(int $bidder,int $auction,string $amount,string $price)use($service){
+        try { $service->placeBid($bidder,$auction,$amount); }
+        catch(DomainException $e) { check(str_contains($e->getMessage(),'buy-now price of £'.$price),'Unexpected message: '.$e->getMessage());return; }
+        throw new RuntimeException('A bid of £'.$amount.' was accepted although the buy-now price is £'.$price);
+    };
+    $capped($buyerId,$id,'50.00','50.00');$capped($buyerId,$id,'60.00','50.00');
+    $service->placeBid($buyerId,$id,'49.99');
+    // Who may not buy, and when.
+    rejects(fn()=>$service->buyNow($sellerId,$id),'The seller bought their own item');
+    rejects(fn()=>$service->buyNow($buyerId,$id+100000),'A missing auction was bought');
+    $plain=$service->createAuction($sellerId,auction_data($category));
+    rejects(fn()=>$service->buyNow($buyerId,$plain),'An auction without a buy-now price was bought');
+    $future=$service->createAuction($sellerId,auction_data($category,['buy_now_price'=>'50.00','starts_at'=>gmdate('Y-m-d H:i:s',time()+600)]));
+    rejects(fn()=>$service->buyNow($buyerId,$future),'An auction that has not started was bought');
+    $late=$service->createAuction($sellerId,auction_data($category,['buy_now_price'=>'50.00']));expire($pdo,$late);
+    rejects(fn()=>$service->buyNow($buyerId,$late),'An auction past its end time was bought');
+    $open=$service->auction($id);
+    check($open['status']==='open' && $open['bid_count']===2 && $open['order']===null,'A rejected purchase changed the auction');
+    // The purchase.
+    $before=gmdate('Y-m-d H:i:s');
+    $orderId=$service->buyNow($buyer2Id,$id);
+    $a=$service->auction($id);
+    check($a['status']==='sold' && $a['bid_count']===3 && $a['current_cents']===5000,'Auction was not sold at the buy-now price');
+    check($a['ends_at']>=$before && $a['ends_at']<=gmdate('Y-m-d H:i:s'),'The auction did not end at the time of the sale: '.$a['ends_at']);
+    check((int)$a['order']['id']===$orderId && $a['order']['winning_cents']===5000 && $a['order']['bought_now']===true,'The order was not marked as a buy-now sale');
+    check((int)$a['bids'][0]['buyer_id']===$buyer2Id && $a['bids'][0]['amount_cents']===5000,'The purchase was not stored as the highest bid');
+    $mine=array_values(array_filter($service->orders($buyer2Id),fn($o)=>$o['auction_id']===$id));
+    check(count($mine)===1 && $mine[0]['order_id']===$orderId && $mine[0]['role']==='bought' && $mine[0]['winning_cents']===5000,'Buyer did not get the order');
+    check($mine[0]['order_status']==='awaiting_payment' && $mine[0]['other_email']==='seller@example.test','The order was not awaiting payment to the seller');
+    // The buyer's lists agree: the buyer won, the other bidder lost, the watcher sees it sold.
+    $standing=fn(int $bidder)=>array_values(array_filter($service->bidStandings($bidder),fn($r)=>$r['id']===$id))[0]['standing'];
+    check($standing($buyer2Id)==='won' && $standing($buyerId)==='lost','My Bids standings were wrong after a buy-now sale');
+    check(array_values(array_filter($service->watchlist($bothId),fn($r)=>$r['id']===$id))[0]['outcome']==='sold','Watcher did not see the sale');
+    // The auction is closed for good, and a later settlement run leaves it alone.
+    rejects(fn()=>$service->buyNow($buyerId,$id),'A sold auction was bought again');
+    try { $service->placeBid($buyerId,$id,'49.99');throw new RuntimeException('A bid was accepted after the buy-now sale'); }
+    catch(DomainException $e) { check($e->getMessage()==='This auction has ended.','A late bid was refused for another reason: '.$e->getMessage()); }
+    $service->settleDue();
+    $count=$pdo->prepare('SELECT COUNT(*) FROM SaleOrder WHERE auctionID=?');$count->execute([$id]);
+    check((int)$count->fetchColumn()===1,'Settlement created a second order');
+    // Everyone involved hears the outcome once: the buyer, the seller, the other bidder and the watcher.
+    $about=fn(int $user)=>array_values(array_filter($service->notifications($user),
+        fn($n)=>(int)$n['auction_id']===$id && in_array($n['kind'],['won','sold','unsold'],true)));
+    $expected=[
+        $buyer2Id=>['won','You bought it! '.$title.' sold for £50.00 with Buy now.'],
+        $sellerId=>['sold','Your auction '.$title.' sold for £50.00 with Buy now.'],
+        $buyerId=>['sold',$title.' sold for £50.00 with Buy now.'],
+        $bothId=>['sold',$title.' sold for £50.00 with Buy now.'],
+    ];
+    foreach($expected as $user=>[$kind,$message]) {
+        $notices=$about($user);
+        check(count($notices)===1 && $notices[0]['kind']===$kind && $notices[0]['message']===$message,'Outcome notice for user '.$user.': '.json_encode($notices));
+    }
+    // From here the order is like any other: the seller can confirm payment.
+    $service->completeOrder($sellerId,$orderId);
+    check(array_values(array_filter($service->orders($buyer2Id),fn($o)=>$o['auction_id']===$id))[0]['order_status']==='completed','A buy-now order could not be completed');
+    // An auction won by an ordinary bid is not a buy-now sale, even when it has a buy-now price.
+    $ordinary=$service->createAuction($sellerId,auction_data($category,['buy_now_price'=>'50.00']));
+    $service->placeBid($buyerId,$ordinary,'20.00');expire($pdo,$ordinary);$service->settleDue();
+    check($service->auction($ordinary)['order']['bought_now']===false,'An ordinary sale was marked as a buy-now sale');
+    // When the next bid would reach the buy-now price, only Buy now is left.
+    $tight=$service->createAuction($sellerId,auction_data($category,['reserve_price'=>'','bid_increment'=>'5.00','buy_now_price'=>'12.00']));
+    $service->placeBid($buyerId,$tight,'10.00');
+    $capped($buyer2Id,$tight,'11.00','12.00');
+    $service->buyNow($buyer2Id,$tight);
+    $sold=$service->auction($tight);
+    check($sold['status']==='sold' && $sold['current_cents']===1200 && $sold['order']['bought_now']===true,'Buy now failed when no ordinary bid was left');
+    // An auction bought in the second it starts still ends after its start.
+    $instant=$service->createAuction($sellerId,auction_data($category,['buy_now_price'=>'50.00','starts_at'=>gmdate('Y-m-d H:i:s')]));
+    $service->buyNow($buyerId,$instant);
+    $bought=$service->auction($instant);
+    check($bought['status']==='sold' && $bought['ends_at']>$bought['starts_at'],'An auction bought in its first second was not sold cleanly');
+});
 run_test('notification and email lists remain scoped to the recipient',function()use($service,$buyerId,$buyer2Id,$bothId,$sellerId,$category){
     $marker='Private watch notification 72851';
     $id=$service->createAuction($sellerId,auction_data($category,['title'=>$marker]));
@@ -585,6 +679,60 @@ if ($mysql) {
         $out=stream_get_contents($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);
         check(proc_close($p)===3,'Waiting bid accepted after committed expiry: '.$out.$err);
         check((int)$service->auction($id)['bid_count']===0,'Expired bid persisted');
+    });
+    run_test('concurrent buy-now requests: exactly one buyer gets the item',function()use($service,$pdo,$sellerId,$buyerId,$buyer2Id,$category,$dsn,$user,$password){
+        $id=$service->createAuction($sellerId,auction_data($category,['buy_now_price'=>'50.00']));
+        // Hold the auction lock so that both buyers are waiting when it is released.
+        $pdo->beginTransaction();
+        $pdo->query('SELECT auctionID FROM Auction WHERE auctionID='.(int)$id.' FOR UPDATE')->fetch();
+        $workers=[];
+        foreach([$buyerId,$buyer2Id] as $buyer) {
+            $env=array_merge(getenv(),['TEST_DSN'=>$dsn,'TEST_DB_USER'=>$user,'TEST_DB_PASS'=>$password]);
+            $p=proc_open([PHP_BINARY,__DIR__.'/bid_worker.php',(string)$id,(string)$buyer,'buy-now'],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,null,$env);
+            check(is_resource($p),'Could not spawn worker');fclose($pipes[0]);$workers[]=[$p,$pipes];
+        }
+        usleep(150000);
+        $pdo->commit();
+        $success=0;$refusals='';
+        foreach($workers as [$p,$pipes]) {
+            $out=stream_get_contents($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);
+            $exit=proc_close($p);check(in_array($exit,[0,3],true),'Worker failed: '.$err.$out);
+            if($exit===0) $success++; else $refusals.=$out;
+        }
+        check($success===1,'Expected one buyer, got '.$success);
+        check(str_contains($refusals,'This auction has ended.'),'The slower buyer was not told the auction had ended: '.$refusals);
+        $a=$service->auction($id);
+        check($a['status']==='sold' && $a['bid_count']===1 && $a['order']['bought_now']===true,'The race left the auction in a wrong state');
+        $s=$pdo->prepare('SELECT COUNT(*) FROM SaleOrder WHERE auctionID=?');$s->execute([$id]);
+        check((int)$s->fetchColumn()===1,'Duplicate or missing order');
+        $s=$pdo->prepare("SELECT COUNT(*) FROM notifications WHERE auction_id=? AND kind='won'");$s->execute([$id]);
+        check((int)$s->fetchColumn()===1,'More than one buyer was told they bought the item');
+    });
+    run_test('a bid racing a buy-now purchase never wins or outlives the sale',function()use($service,$pdo,$sellerId,$buyerId,$buyer2Id,$category,$dsn,$user,$password){
+        $id=$service->createAuction($sellerId,auction_data($category,['buy_now_price'=>'50.00']));
+        $pdo->beginTransaction();
+        $pdo->query('SELECT auctionID FROM Auction WHERE auctionID='.(int)$id.' FOR UPDATE')->fetch();
+        $workers=[];
+        foreach([[$buyerId,'buy-now'],[$buyer2Id,'20.00']] as [$who,$amount]) {
+            $env=array_merge(getenv(),['TEST_DSN'=>$dsn,'TEST_DB_USER'=>$user,'TEST_DB_PASS'=>$password]);
+            $p=proc_open([PHP_BINARY,__DIR__.'/bid_worker.php',(string)$id,(string)$who,$amount],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,null,$env);
+            check(is_resource($p),'Could not spawn worker');fclose($pipes[0]);$workers[]=[$p,$pipes];
+        }
+        usleep(150000);
+        $pdo->commit();
+        $exits=[];
+        foreach($workers as [$p,$pipes]) {
+            $out=stream_get_contents($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);
+            $exit=proc_close($p);check(in_array($exit,[0,3],true),'Worker failed: '.$err.$out);$exits[]=$exit;
+        }
+        // The purchase always goes through. The bid is accepted only if it got the lock first, and then it simply loses.
+        check($exits[0]===0,'The buy-now purchase was refused');
+        $a=$service->auction($id);
+        check($a['status']==='sold' && $a['order']['winning_cents']===5000 && $a['order']['bought_now']===true,'The purchase did not win the auction');
+        check($a['bid_count']===($exits[1]===0?2:1),'Bid count does not match what the workers reported');
+        check((int)$a['bids'][0]['buyer_id']===$buyerId && $a['bids'][0]['amount_cents']===5000,'The last bid stored is not the purchase');
+        $s=$pdo->prepare('SELECT COUNT(*) FROM SaleOrder WHERE auctionID=?');$s->execute([$id]);
+        check((int)$s->fetchColumn()===1,'Duplicate or missing order');
     });
     run_test('concurrent settlements create one outcome and one notice per recipient',function()use($service,$pdo,$sellerId,$buyerId,$category,$dsn,$user,$password){
         $service->settleDue(); // Clear any other expired fixtures first.

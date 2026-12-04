@@ -36,6 +36,7 @@ try{
     $startingPrice=$_POST["auctionStartPrice"]??"";
     $bidIncrement=$_POST["auctionBidIncrement"]??"";
     $reservePrice=$_POST["auctionReservePrice"]??"";
+    $buyNowPrice=$_POST["auctionBuyNowPrice"]??"";
     $endDate=$_POST["auctionEndDate"]??"";
 
     if($title===""||strlen($title)>200){
@@ -78,6 +79,17 @@ try{
     }else{
         $reservePrice=null;
     }
+    // The buy-now price is optional: above the starting price, and not below the reserve.
+    if($buyNowPrice!=""){
+        if(!$validMoney($buyNowPrice) || (float)$buyNowPrice<=(float)$startingPrice){
+            exit("Buy-now price must be higher than the starting price.");
+        }
+        if($reservePrice!==null && (float)$buyNowPrice<(float)$reservePrice){
+            exit("Buy-now price must be at least the reserve price.");
+        }
+    }else{
+        $buyNowPrice=null;
+    }
     $end=DateTimeImmutable::createFromFormat(
         "!Y-m-d\TH:i",
         $endDate,
@@ -102,8 +114,8 @@ try{
     $stmt=$pdo->prepare(
         "INSERT INTO Auction
         (sellerID,categoryID,title,description,itemCondition,
-        startingPrice,reservePrice, bidIncrement, startsAt, endsAt)
-        VALUES(?,?,?,?,?,?,?,?,?,?)"
+        startingPrice,reservePrice, buyNowPrice, bidIncrement, startsAt, endsAt)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?)"
     );
 
     $stmt->execute([
@@ -114,6 +126,7 @@ try{
         $itemCondition, 
         $startingPrice, 
         $reservePrice, 
+        $buyNowPrice,
         $bidIncrement, 
         $startsAt, 
         $endsAt

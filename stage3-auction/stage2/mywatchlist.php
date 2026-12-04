@@ -60,7 +60,10 @@ require __DIR__."/header.php";
                         new DateTimeZone('UTC')
                     ),
                     // A badge and a note once the auction is no longer running.
-                    watcher_outcome($auction)
+                    watcher_outcome($auction),
+                    null,
+                    // The buy-now price while the auction is running.
+                    $auction['outcome'] === 'running' && $auction['buy_now_cents'] !== null ? $auction['buy_now_cents'] / 100 : null
                 );
                 ?>
             <?php endforeach; ?>

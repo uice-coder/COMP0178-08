@@ -30,6 +30,7 @@ CREATE TABLE Auction (
  itemCondition VARCHAR(100),
  startingPrice DECIMAL(10,2) NOT NULL CHECK (startingPrice > 0),
  reservePrice DECIMAL(10,2),
+ buyNowPrice DECIMAL(10,2),
  bidIncrement DECIMAL(10,2) NOT NULL CHECK (bidIncrement > 0),
  startsAt TIMESTAMP NOT NULL,
  endsAt TIMESTAMP NOT NULL,
@@ -37,6 +38,8 @@ CREATE TABLE Auction (
  FOREIGN KEY (sellerID) REFERENCES Seller(userID),
  FOREIGN KEY (categoryID) REFERENCES Category(categoryID),
  CHECK (reservePrice IS NULL OR reservePrice >= startingPrice),
+ -- Added after the ER model: an optional price at which a buyer can buy the item at once.
+ CHECK (buyNowPrice IS NULL OR (buyNowPrice > startingPrice AND (reservePrice IS NULL OR buyNowPrice >= reservePrice))),
  CHECK (endsAt > startsAt),
  INDEX auctions_end (status, endsAt),
  INDEX auctions_category (categoryID, status)

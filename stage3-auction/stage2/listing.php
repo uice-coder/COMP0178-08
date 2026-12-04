@@ -42,11 +42,15 @@
   if ($canBid) {
     $_SESSION['bid_csrf'] ??= bin2hex(random_bytes(32));
   }
+  // An optional price at which a buyer can buy the item at once. Ordinary bids stay below it.
+  $buyNowCents = $auction['buy_now_cents'];
+  $buyNowPrice = $buyNowCents === null ? null : number_format($buyNowCents / 100, 2, '.', '');
+  $bidsLeft = $buyNowCents === null || $auction['min_bid_cents'] < $buyNowCents;
 
   // Calculate time to auction end:
   $now = new DateTime();
   
-  if ($now < $end_time){
+  if ($status === 'open' && $now < $end_time){
     $time_to_end = date_diff($now, $end_time);
     $time_remaining = ' (in ' . display_time_remaining($time_to_end) . ')';
   }
@@ -135,7 +139,7 @@ if(
 <p>Ends: <?= $end_time->format('j M H:i') ?> UTC<?= $time_remaining ?? '' ?></p>
 <?php if ($auction['order']): ?>
   <p>Sold to <?= htmlspecialchars($auction['order']['winner_name'], ENT_QUOTES, 'UTF-8') ?>
-    for £<?= number_format($auction['order']['winning_cents'] / 100, 2) ?>.</p>
+    for £<?= number_format($auction['order']['winning_cents'] / 100, 2) ?><?= $auction['order']['bought_now'] ? ' with Buy now' : '' ?>.</p>
 <?php elseif ($status === 'unsold'): ?>
   <p>Auction ended without a qualifying winning bid.</p>
 <?php elseif ($status === 'cancelled'): ?>
@@ -144,16 +148,31 @@ if(
   <p>Bidding has not opened yet.</p>
 <?php endif; ?>
 
-<?php if ($canBid): ?>
+<?php if ($buyNowPrice !== null && $status === 'open' && $auction['ends_at'] > $nowSql): ?>
+  <p>Buy-now price: £<?= number_format($buyNowCents / 100, 2) ?></p>
+<?php endif; ?>
+<?php if ($canBid && $buyNowPrice !== null): ?>
+  <!-- Buying now ends the auction at once: the purchase is stored as the winning bid. -->
+  <form method="POST" action="buy_now.php" class="mb-3">
+    <input type="hidden" name="auction_id" value="<?= $item_id ?>">
+    <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['bid_csrf'], ENT_QUOTES, 'UTF-8') ?>">
+    <button type="submit" class="btn btn-success">Buy now for £<?= number_format($buyNowCents / 100, 2) ?></button>
+    <small class="form-text text-muted">This ends the auction at once, and you agree to pay the seller this price.</small>
+  </form>
+<?php endif; ?>
+<?php if ($canBid && $bidsLeft): ?>
   <?php $minimum = number_format($auction['min_bid_cents'] / 100, 2, '.', ''); ?>
+  <?php $maximum = $buyNowCents === null ? '99999999.99' : number_format(($buyNowCents - 1) / 100, 2, '.', ''); ?>
   <form method="POST" action="place_bid.php">
     <input type="hidden" name="auction_id" value="<?= $item_id ?>">
     <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['bid_csrf'], ENT_QUOTES, 'UTF-8') ?>">
-    <label for="bid">Your bid (£) · Minimum £<?= $minimum ?></label>
+    <label for="bid">Your bid (£) · Minimum £<?= $minimum ?><?= $buyNowPrice !== null ? ' · Below £' . $buyNowPrice : '' ?></label>
     <input type="number" class="form-control" id="bid" name="amount"
-           min="<?= $minimum ?>" max="99999999.99" step="0.01" required>
+           min="<?= $minimum ?>" max="<?= $maximum ?>" step="0.01" required>
     <button type="submit" class="btn btn-primary">Place bid</button>
   </form>
+<?php elseif ($canBid): ?>
+  <p>The next bid would reach the buy-now price, so this item can only be bought now.</p>
 <?php endif; ?>
 <h2>Bid history</h2>
 <?php if (!$auction['bids']): ?>

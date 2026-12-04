@@ -115,7 +115,8 @@ function rating_stars($stars) {
 // This function prints an HTML <li> element containing an auction listing
 // $outcome is optional: [badge text, badge class, note], shown under the description.
 // $category is optional: the category name, shown under the title.
-function print_listing_li($item_id, $title, $desc, $price, $num_bids, $end_time, $outcome = null, $category = null)
+// $buy_now is optional: the buy-now price of a running auction in pounds, shown under the time remaining.
+function print_listing_li($item_id, $title, $desc, $price, $num_bids, $end_time, $outcome = null, $category = null, $buy_now = null)
 {
   // Escape user content at output, after truncating complete UTF-8 characters.
   $safe_id = (int) $item_id;
@@ -155,6 +156,10 @@ function print_listing_li($item_id, $title, $desc, $price, $num_bids, $end_time,
     if ($outcome[0] === 'Cancelled') {
       $time_remaining = 'This auction was cancelled';
     }
+    // Any other outcome except Running means the auction is over, whatever its end time says.
+    else if ($outcome[0] !== 'Running') {
+      $time_remaining = 'This auction has ended';
+    }
     $outcome_html = '<div class="mt-2"><span class="badge ' . htmlspecialchars($outcome[1], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '">'
       . htmlspecialchars($outcome[0], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</span> '
       . htmlspecialchars($outcome[2], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</div>';
@@ -166,11 +171,17 @@ function print_listing_li($item_id, $title, $desc, $price, $num_bids, $end_time,
     $category_html = '<div class="small text-muted mb-1">Category: ' . htmlspecialchars($category, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</div>';
   }
 
+  // Optional buy-now line (running auctions that have a buy-now price)
+  $buy_now_html = '';
+  if ($buy_now !== null && $buy_now !== '') {
+    $buy_now_html = '<br/><span class="small text-success">Buy now £' . number_format((float) $buy_now, 2) . '</span>';
+  }
+
   // Print HTML
   echo('
     <li class="list-group-item d-flex justify-content-between">
     <div class="p-2 mr-5"><h5><a href="listing.php?item_id=' . $safe_id . '">' . $safe_title . '</a></h5>' . $category_html . $safe_description . $outcome_html . '</div>
-    <div class="text-center text-nowrap"><span style="font-size: 1.5em">£' . number_format($price, 2) . '</span><br/>' . $num_bids . $bid . '<br/>' . $time_remaining . '</div>
+    <div class="text-center text-nowrap"><span style="font-size: 1.5em">£' . number_format($price, 2) . '</span><br/>' . $num_bids . $bid . '<br/>' . $time_remaining . $buy_now_html . '</div>
   </li>'
   );
 }

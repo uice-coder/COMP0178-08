@@ -76,6 +76,8 @@
       $num_bids=(int)$auction["bid_count"];
       $end_date=new DateTime($auction["endsAt"]);
 
+      // The seller sees the buy-now price of their running auctions under the time remaining.
+      $outcome=seller_outcome($auction, $num_bids, $end_date);
       print_listing_li(
         $item_id,
         $title,
@@ -83,7 +85,9 @@
         $current_price,
         $num_bids,
         $end_date,
-        seller_outcome($auction, $num_bids, $end_date)
+        $outcome,
+        null,
+        $outcome[0]==="Running" ? $auction["buyNowPrice"] : null
       );
     } while($auction=$stmt->fetch(PDO::FETCH_ASSOC));
 

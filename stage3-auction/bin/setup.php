@@ -48,16 +48,17 @@ try {
         $service->settleDue();
         // A second Sports listing: this bidder shares a category, not an auction, with the bicycle bidders,
         // so the Recommended page shows category-based matches as well as shared-auction ones.
-        $racket=$create($seller['id'],'Tennis racket','A lightly used graphite racket with a fresh grip and a padded cover.','Sports','18.00','22.00',3);
+        $racket=$create($seller['id'],'Tennis racket','A lightly used graphite racket with a fresh grip and a padded cover.','Sports','18.00','22.00',3,['buy_now_price'=>'30.00']);
         $service->placeBid($both['id'],$racket,'18.00');
 
         // More running auctions: with these, every category has at least two and Browse needs a second page.
+        // The racket above, the running shoes and the garden tools also have a buy-now price.
         $keyboard=$create($seller['id'],'Mechanical keyboard','A full-size keyboard with tactile switches. All keys tested; cable included.','Electronics','35.00','45.00',6,['item_condition'=>'Used — like new']);
         $headphones=$create($both['id'],'Noise-cancelling headphones','Over-ear headphones with a carry case. Battery holds a full day of use.','Electronics','40.00','',2,['bid_increment'=>'5.00']);
         $cookbooks=$create($both['id'],'Vegetarian cookbook set','Four cookbooks with a few marked pages. No reserve on this one.','Books','9.50','',7,['item_condition'=>'Used — fair']);
-        $shoes=$create($both['id'],'Trail running shoes, size 9','Worn once on a short run. Sold with the original box.','Sports','22.00','30.00',5,['item_condition'=>'New']);
+        $shoes=$create($both['id'],'Trail running shoes, size 9','Worn once on a short run. Sold with the original box.','Sports','22.00','30.00',5,['item_condition'=>'New','buy_now_price'=>'38.00']);
         $boardgame=$create($seller['id'],'Vintage strategy board game','All pieces counted and present. The box shows some shelf wear.','Collectibles','14.00','20.00',4);
-        $tools=$create($seller['id'],'Garden hand tool set','A trowel, fork and pruning shears with ash handles, cleaned and oiled.','Home & Garden','28.00','35.00',6);
+        $tools=$create($seller['id'],'Garden hand tool set','A trowel, fork and pruning shears with ash handles, cleaned and oiled.','Home & Garden','28.00','35.00',6,['buy_now_price'=>'45.00']);
         $paperbacks=$create($seller['id'],'Science fiction paperbacks','Ten paperbacks from one shelf. Spines creased; all pages intact.','Books','11.00','',3,['item_condition'=>'Used — fair']);
         // Watchers are added before the bids, so they receive the bid notifications.
         $service->watch($rival['id'],$keyboard);
