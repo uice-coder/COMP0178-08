@@ -73,7 +73,7 @@ What the demo data shows:
 - **Watchlist:** `buyer@example.test` watches **City bicycle** and **Compact film camera**, `rival@example.test` watches **Mechanical keyboard** and **Jazz vinyl collection**, and `both@example.test` watches **Compact film camera**. The listing page has an add/remove watchlist button. **My Watchlist** lists running auctions first, the soonest to end at the top, the same order as My Bids.
 - **Watchlist outcomes:** `buyer@example.test` also watches four finished auctions, and **My Watchlist** shows what happened to each: **Completed demo: reading chair** Won, **Completed demo: desk organiser** Sold (to another buyer, with the price), **Completed demo: record player** Not sold (the reserve price was not met) and **Cancelled demo: camping stove** Cancelled. The reserve amount is not shown to buyers. The buyer's **Notifications** page has the matching messages for the desk organiser and the camping stove, because watchers are told when a watched auction sells or is cancelled.
 - **Recommendations:** each buyer's **Recommended** page lists auctions that similar buyers are bidding on. A buyer is similar if they bid in the same category (1 point per shared category) or on the same auction (2 more points). `buyer@example.test` is recommended **Noise-cancelling headphones** and **Compact film camera** first, because the rival bid on them and shares two auctions with the buyer. **Tennis racket** comes last: it is in the demo to show a category-only match.
-- **Notifications:** each account sees only its own notifications.
+- **Notifications:** each account sees only its own notifications. The navigation bar shows the number of unread ones next to **Notifications** on every page, and the number goes away when the user clicks **Mark all as read**. `buyer@example.test` starts with 8 unread.
 
 ## Closing auctions and sending email
 
@@ -133,16 +133,16 @@ Last verified on 4 December 2026 with PHP 8.5.11:
 
 | Suite | Result |
 |---|---|
-| Integration, SQLite | 34 of 34 pass |
-| Integration, MySQL 26.7.0 | 37 of 37 pass (adds three tests for simultaneous bids and settlement) |
+| Integration, SQLite | 35 of 35 pass |
+| Integration, MySQL 26.7.0 | 38 of 38 pass (adds three tests for simultaneous bids and settlement) |
 | Email queue (`mail_worker.php`) | 9 of 9 pass, using a simulated sender |
-| Website (`http_stage2.py`) | 30 of 30 scenario groups pass |
+| Website (`http_stage2.py`) | 31 of 31 scenario groups pass |
 | Apache 2.4.67 (PHP through PHP-FPM) with MySQL, folder placed under the web root | Every page loads for a guest and the four demo accounts; everything outside `stage2/` returns 403 |
-| Real browser | The login pop-up opens, a bid placed in a second session appears on the listing page without a reload, a new bid changes the My Bids status from Outbid to Winning, the seller's Mark as paid button changes an order to Completed, My Listings shows an outcome line for every auction, and My Watchlist shows one for every finished auction |
+| Real browser | The login pop-up opens, a bid placed in a second session appears on the listing page without a reload, a new bid changes the My Bids status from Outbid to Winning, the seller's Mark as paid button changes an order to Completed, My Listings shows an outcome line for every auction, My Watchlist shows one for every finished auction, and the navigation bar shows the unread notification count |
 
 Not verified: MariaDB (the XAMPP default), XAMPP's and MAMP's own Apache and PHP builds, and delivery of real email.
 
-The website test starts its own PHP server on a local port with a temporary SQLite file. It covers valid bids, rejected amounts and invalid input, guests, missing form tokens, late bids, live updates read from a second session, the My Bids status before and after an auction closes, the outcome notifications for buyer and seller, the seller marking an order as paid, the outcome shown on the seller list (including an auction that ends below its reserve), the outcome shown on My Watchlist for won, sold, unsold and cancelled auctions, and Browse, My Watchlist and Recommended closing an auction that is past its end time. If `php` is not on the command path, set `PHP_BIN` to the PHP binary (for example MAMP's) before running it.
+The website test starts its own PHP server on a local port with a temporary SQLite file. It covers valid bids, rejected amounts and invalid input, guests, missing form tokens, late bids, live updates read from a second session, the My Bids status before and after an auction closes, the outcome notifications for buyer and seller, the unread notification count in the navigation bar, the seller marking an order as paid, the outcome shown on the seller list (including an auction that ends below its reserve), the outcome shown on My Watchlist for won, sold, unsold and cancelled auctions, and Browse, My Watchlist and Recommended closing an auction that is past its end time. If `php` is not on the command path, set `PHP_BIN` to the PHP binary (for example MAMP's) before running it.
 
 The MySQL integration run empties every table in its database, so it refuses any database name other than `auction_eight_test`:
 

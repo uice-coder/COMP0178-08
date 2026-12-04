@@ -316,6 +316,21 @@ def run(url, database):
         assert '£66.00' in request(guest, 'browse.php?order_by=pricehigh')
         done('accepted bid, independent-session polling and consistent prices')
 
+        # The navigation bar shows the number of unread notifications; with none, the link has no number.
+        def nav_count(session, path='browse.php'):
+            match = re.search(r'href="notifications\.php">Notifications(?: <span class="badge badge-primary">(\d+)<span class="sr-only"> unread</span></span>)?</a>', request(session, path))
+            assert match, path
+            return int(match.group(1) or 0)
+        unread = lambda user_id: scalar('SELECT COUNT(*) FROM notifications WHERE user_id=? AND read_at IS NULL', (user_id,))
+        buyer_unread = unread(buyer_id)
+        assert buyer_unread > 0
+        # Every page with the navigation bar shows it, including the registration page, which does not use the database itself.
+        for path in ('browse.php', listing, 'mybids.php', 'notifications.php', 'register.php'):
+            assert nav_count(buyer, path) == buyer_unread, path
+        seller_id = scalar("SELECT userID FROM User WHERE email='seller@example.test'")
+        assert nav_count(rival) == unread(rival_id) and nav_count(seller) == unread(seller_id)
+        assert 'notifications.php' not in request(guest, 'browse.php')
+
         # Marking read must retain all notices/outbox rows and not affect another user.
         notices_page = request(buyer, 'notifications.php')
         notice_token = csrf_token(notices_page, 'notifications.php')
@@ -331,11 +346,16 @@ def run(url, database):
         assert scalar('SELECT COUNT(*) FROM notifications WHERE user_id=? AND read_at IS NULL', (rival_id,)) == rival_unread
         assert counts_before == (scalar('SELECT COUNT(*) FROM notifications'), scalar('SELECT COUNT(*) FROM email_outbox'))
         done('mark-read token, validation, ownership and retained history/outbox')
+        assert nav_count(buyer) == 0 and nav_count(buyer, 'notifications.php') == 0
+        assert nav_count(rival) == rival_unread
+        done('navigation bar shows the unread notification count, and clears it when notifications are marked read')
 
         db.execute("UPDATE Auction SET endsAt=datetime('now', '-1 minute') WHERE auctionID=1")
         db.commit()
         assert 'Sold to' in request(guest, listing + '&refresh=1')
         assert 'You won! City bicycle sold for £66.00.' in request(buyer, 'notifications.php')
+        # The new notification brings the number back in the buyer's navigation bar.
+        assert nav_count(buyer) == unread(buyer_id) == 1
         assert 'Your auction City bicycle sold for £66.00' in request(seller, 'notifications.php')
         assert 'You won! City bicycle' not in request(rival, 'notifications.php')
         assert 'This auction has ended.' in request(buyer, 'place_bid.php', bid | {'amount': '67.00'})

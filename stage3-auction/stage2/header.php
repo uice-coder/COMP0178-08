@@ -12,6 +12,19 @@
     ) {
       $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
     }
+
+    // The number of unread notifications, shown next to Notifications in the navigation bar.
+    // If the database cannot be read, the page still loads and the number is left out.
+    $nav_unread = 0;
+    if (!empty($_SESSION['userID'])) {
+      try {
+        require_once __DIR__ . '/db.php';
+        require_once __DIR__ . '/../src/AuctionService.php';
+        $nav_unread = (new AuctionService(connect_db()))->unreadCount((int) $_SESSION['userID']);
+      } catch (Throwable $nav_error) {
+        error_log($nav_error->getMessage());
+      }
+    }
     ?>
 
 
@@ -65,7 +78,7 @@
       <a class="nav-link" href="browse.php">Browse</a>
     </li>
 <?php if (!empty($_SESSION['userID'])): ?>
-    <li class="nav-item"><a class="nav-link" href="notifications.php">Notifications</a></li>
+    <li class="nav-item"><a class="nav-link" href="notifications.php">Notifications<?php if ($nav_unread > 0): ?> <span class="badge badge-primary"><?= $nav_unread ?><span class="sr-only"> unread</span></span><?php endif; ?></a></li>
     <li class="nav-item"><a class="nav-link" href="myorders.php">My Orders</a></li>
 <?php endif; ?>
 <?php

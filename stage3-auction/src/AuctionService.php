@@ -242,6 +242,8 @@ final class AuctionService {
         return $count;
     }
     public function notifications(int $userId): array { $this->requireUser($userId);return $this->all('SELECT * FROM notifications WHERE user_id=? ORDER BY id DESC',[$userId]); }
+    /** How many of this user's notifications are unread. The navigation bar shows this number on every page. */
+    public function unreadCount(int $userId): int { return (int)$this->one('SELECT COUNT(*) AS unread FROM notifications WHERE user_id=? AND read_at IS NULL',[$userId])['unread']; }
     public function markRead(int $userId): void { $this->requireUser($userId);$this->run('UPDATE notifications SET read_at=? WHERE user_id=? AND read_at IS NULL',[$this->now(),$userId]); }
     public function emails(int $userId): array { $this->requireUser($userId);return $this->all('SELECT e.id,e.subject,e.body,e.status,e.attempts,e.created_at,e.sent_at FROM email_outbox e JOIN notifications n ON n.id=e.notification_id WHERE n.user_id=? ORDER BY e.id DESC',[$userId]); }
     public function recommendations(int $userId): array {

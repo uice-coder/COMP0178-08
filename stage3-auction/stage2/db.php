@@ -22,6 +22,9 @@ function load_env(): void {
 }
 // opening the database connection
 function connect_db(): PDO {
+    // reusing the connection when the page and the navigation bar both ask for one
+    static $connection = null;
+    if ($connection !== null) return $connection;
     load_env();
     // using a local SQLite file when no database is configured
     $dsn = getenv('DB_DSN') ?: 'sqlite:' . dirname(__DIR__) . '/storage/auction.sqlite';
@@ -38,5 +41,6 @@ function connect_db(): PDO {
         $pdo->exec("SET time_zone = '+00:00'");
         $pdo->exec("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     }
-    return $pdo;
+    $connection = $pdo;
+    return $connection;
 }

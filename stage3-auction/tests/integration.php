@@ -446,6 +446,23 @@ run_test('notification and email lists remain scoped to the recipient',function(
     $other=$service->notifications($bothId);
     check(count($other)>0 && empty($other[0]['read_at']),'Mark-read changed another recipient');
 });
+run_test('unread count covers only the user\'s own unread notifications and clears when they are marked read',function()use($service,$sellerId,$category){
+    $person=fn(string $tag)=>(int)$service->register('Unread',$tag.'@example.test','UnreadCheckPass!2026','buyer',$tag)['id'];
+    $me=$person('unreadme');$other=$person('unreadother');
+    check($service->unreadCount($me)===0,'A new account started with unread notifications');
+    $id=$service->createAuction($sellerId,auction_data($category,['title'=>'Unread count lamp']));
+    // Each bid after the first notifies the buyer it outbids: $me is outbid twice, $other once.
+    $service->placeBid($me,$id,'10.00');$service->placeBid($other,$id,'11.00');
+    $service->placeBid($me,$id,'12.00');$service->placeBid($other,$id,'13.00');
+    check($service->unreadCount($me)===2 && $service->unreadCount($other)===1,'Unread counts wrong: '.$service->unreadCount($me).' and '.$service->unreadCount($other));
+    $service->markRead($me);
+    check($service->unreadCount($me)===0,'Marking as read did not clear the count');
+    check($service->unreadCount($other)===1,'Marking as read changed another user\'s count');
+    $service->placeBid($me,$id,'14.00');
+    check($service->unreadCount($other)===2 && $service->unreadCount($me)===0,'A new notification was not counted for its recipient only');
+    check(count($service->notifications($me))===2,'Marking as read removed notifications');
+    check($service->unreadCount(999999)===0,'An unknown user had unread notifications');
+});
 
 // MySQL contention test uses independent PHP processes, avoiding inherited PDO sockets.
 if ($mysql) {
