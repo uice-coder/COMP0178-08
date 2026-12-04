@@ -198,6 +198,7 @@ def run(url, database):
         assert scalar('SELECT COUNT(*) FROM SaleOrder WHERE auctionID=?', (new_id,)) == 0
         done('unbid auction cancellation persists without creating an order')
 
+        assert '>Outbid<' not in request(rival, 'mybids.php')
         initial = request(rival, listing + '&refresh=1')
         assert '£51.00' in initial and '<!doctype' not in initial
         bid_token = csrf_token(request(buyer, listing), 'place_bid.php', 'csrf')
@@ -214,6 +215,8 @@ def run(url, database):
         changed = request(rival, listing + '&refresh=1')
         assert '£66.00' in changed and 'Minimum £67.00' in changed
         assert '£66.00' in request(buyer, 'mybids.php')
+        rival_bids = request(rival, 'mybids.php')
+        assert '>Outbid<' in rival_bids and 'Bid £67.00 or more to lead.' in rival_bids
         assert '£66.00' in request(seller, 'mylistings.php')
         assert '£66.00' in request(guest, 'browse.php?order_by=pricehigh')
         done('accepted bid, independent-session polling and consistent prices')
@@ -250,6 +253,11 @@ def run(url, database):
         request(guest, listing + '&refresh=1')
         assert scalar('SELECT COUNT(*) FROM SaleOrder WHERE auctionID=1') == 1
         done('newly settled orders and repeat-settlement idempotency')
+        # The buyer now has two wins: the demo reading chair and the bicycle.
+        assert request(buyer, 'mybids.php').count('>Won<') == 2
+        lost_page = request(rival, 'mybids.php')
+        assert '>Lost<' in lost_page and '>Outbid<' not in lost_page
+        done('My Bids standings: outbid while running, then won and lost')
 
         request(buyer, 'logout.php', expected=405)
         request(buyer, 'logout.php', {'csrf_token': ''}, expected=403)

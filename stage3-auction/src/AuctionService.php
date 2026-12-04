@@ -279,6 +279,79 @@ final class AuctionService {
         foreach($ranked as $r) { $a=$details[(int)$r['auction_id']];$a['score']=(int)$r['score'];$rows[]=$a; }
         return $rows;
     }
+    /** One row per auction this buyer has bid on: their highest bid, the current highest bid and how they stand. */
+    public function bidStandings(int $userId): array {
+        $this->requireUser($userId,'buyer');$now=$this->now();
+        // mine: the auctions this buyer has bid on, with how many bids they placed on each.
+        // The three subqueries read the buyer's highest bid, the overall highest bid and who placed it.
+        // won: the bid recorded on the order, present only when the auction was sold.
+        $top='ORDER BY CAST(b.amount AS DECIMAL(10,2)) DESC,b.bidID ASC LIMIT 1';
+        $rows=$this->all("SELECT a.auctionID AS id,a.title,a.endsAt AS ends_at,a.status,a.bidIncrement AS increment_cents,mine.your_bid_count,
+                (SELECT b.amount FROM Bid b WHERE b.auctionID=a.auctionID AND b.buyerID=mine.buyerID $top) AS your_max_cents,
+                (SELECT b.amount FROM Bid b WHERE b.auctionID=a.auctionID $top) AS current_cents,
+                (SELECT b.buyerID FROM Bid b WHERE b.auctionID=a.auctionID $top) AS leading_buyer_id,
+                won.buyerID AS winner_id
+            FROM (SELECT auctionID,buyerID,COUNT(*) AS your_bid_count FROM Bid WHERE buyerID=? GROUP BY auctionID,buyerID) mine
+            JOIN Auction a ON a.auctionID=mine.auctionID
+            LEFT JOIN SaleOrder o ON o.auctionID=a.auctionID
+            LEFT JOIN Bid won ON won.auctionID=o.auctionID AND won.bidID=o.winningBidID
+            ORDER BY a.endsAt ASC,a.auctionID ASC",[$userId]);
+        $running=[];$ended=[];
+        foreach($rows as $r) {
+            foreach(['id','your_bid_count','leading_buyer_id'] as $k) $r[$k]=(int)$r[$k];
+            foreach(['increment_cents','your_max_cents','current_cents'] as $k) $r[$k]=self::storedCents($r[$k]);
+            $r['winner_id']=$r['winner_id']===null?null:(int)$r['winner_id'];
+            $r['min_bid_cents']=$r['current_cents']+$r['increment_cents'];
+            $r['running']=$r['status']==='open' && $r['ends_at']>$now;
+            $r['standing']=match(true) {
+                $r['running'] => $r['leading_buyer_id']===$userId?'winning':'outbid',
+                $r['status']==='sold' => $r['winner_id']===$userId?'won':'lost',
+                $r['status']==='open' => 'closing', // past its end time, not settled yet
+                default => $r['status'], // 'unsold': the highest bid was below the reserve
+            };
+            if($r['running']) $running[]=$r; else $ended[]=$r;
+        }
+        // Running auctions first, the soonest to end at the top; then finished ones, most recent first.
+        return array_merge($running,array_reverse($ended));
+    }
+    /** The orders this user is part of, as the winning buyer ('bought') or as the seller ('sold'), newest first. */
+    public function orders(int $userId): array {
+        $this->requireUser($userId);
+        // The winning bid links the order to its buyer; the auction links it to its seller.
+        // Only the two people in a sale see each other's full name and email.
+        $rows=$this->all('SELECT o.orderID AS order_id,o.auctionID AS auction_id,o.status AS order_status,o.createdAt AS created_at,a.title,b.amount AS winning_cents,
+                a.sellerID AS seller_id,'.$this->personName('su').' AS seller_name,su.email AS seller_email,
+                b.buyerID AS buyer_id,'.$this->personName('bu').' AS buyer_name,bu.email AS buyer_email
+            FROM SaleOrder o
+            JOIN Auction a ON a.auctionID=o.auctionID
+            JOIN Bid b ON b.auctionID=o.auctionID AND b.bidID=o.winningBidID
+            JOIN `User` su ON su.userID=a.sellerID
+            JOIN `User` bu ON bu.userID=b.buyerID
+            WHERE b.buyerID=? OR a.sellerID=?
+            ORDER BY o.orderID DESC',[$userId,$userId]);
+        $orders=[];
+        foreach($rows as $r) {
+            $bought=(int)$r['buyer_id']===$userId;
+            $orders[]=['order_id'=>(int)$r['order_id'],'auction_id'=>(int)$r['auction_id'],'title'=>$r['title'],'order_status'=>$r['order_status'],'created_at'=>$r['created_at'],
+                'winning_cents'=>self::storedCents($r['winning_cents']),'role'=>$bought?'bought':'sold',
+                'other_name'=>$bought?$r['seller_name']:$r['buyer_name'],'other_email'=>$bought?$r['seller_email']:$r['buyer_email']];
+        }
+        return $orders;
+    }
+    /** The seller confirms that the buyer has paid: the order moves from awaiting_payment to completed, once. */
+    public function completeOrder(int $userId,int $orderId): void {
+        $this->requireUser($userId,'seller');
+        $this->transaction(function()use($userId,$orderId){
+            $o=$this->one('SELECT o.auctionID AS auction_id,a.sellerID AS seller_id,a.title,b.buyerID AS buyer_id,b.amount AS winning_cents
+                FROM SaleOrder o JOIN Auction a ON a.auctionID=o.auctionID JOIN Bid b ON b.auctionID=o.auctionID AND b.bidID=o.winningBidID
+                WHERE o.orderID=?',[$orderId]);
+            // Another seller's order gets the same answer as a missing one.
+            if(!$o || (int)$o['seller_id']!==$userId) throw new DomainException('Order not found.');
+            // The status test is part of the UPDATE, so two requests at once cannot both complete the order.
+            if($this->run("UPDATE SaleOrder SET status='completed' WHERE orderID=? AND status='awaiting_payment'",[$orderId])!==1) throw new DomainException('This order is already completed.');
+            $this->notify((int)$o['buyer_id'],(int)$o['auction_id'],'order_completed','The seller confirmed your payment of £'.number_format(self::storedCents($o['winning_cents'])/100,2,'.','').' for '.$o['title'].'. Your order is complete.');
+        });
+    }
     public function dashboard(int $userId): array {
         $this->requireUser($userId);$rows=$this->browse(['status'=>'all','sort'=>'newest']);
         $mine=array_values(array_filter($rows,fn($a)=>$a['seller_id']===$userId));

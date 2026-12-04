@@ -63,6 +63,7 @@ What the demo data shows:
 
 - **Bidding:** `buyer@example.test` and `rival@example.test` can view **City bicycle** in two separate sessions. The highest bid starts at £51 and the lowest next bid is £52.
 - **Seller view:** `seller@example.test` sees the highest bid and bid count under **My Listings**.
+- **Buyer view:** **My Bids** has one row per auction the buyer has bid on, with their highest bid, the current highest bid and a status: Winning, Outbid, Won, Lost or Not sold. `buyer@example.test` starts with **Oak desk lamp** Winning, **City bicycle** Outbid (with the lowest bid that would take the lead) and **Completed demo: reading chair** Won.
 - **Outcomes:** **Completed demo: reading chair** shows a sale and its order. **Completed demo: antique print** shows an auction that ended with no bids.
 - **Watchlist:** `buyer@example.test` watches **City bicycle** and **Compact film camera**. The listing page has an add/remove watchlist button.
 - **Recommendations:** each buyer's **Recommended** page lists auctions that similar buyers are bidding on. A buyer is similar if they bid in the same category (1 point per shared category) or on the same auction (2 more points). **Tennis racket** is in the demo to show a category-only match.
@@ -70,7 +71,7 @@ What the demo data shows:
 
 ## Closing auctions and sending email
 
-- Due auctions are settled when someone opens a listing, the orders page or the notifications page.
+- Due auctions are settled when someone opens a listing, My Bids, the orders page or the notifications page.
 - To settle auctions when nobody is visiting, run `php bin/close-auctions.php` on a schedule.
 - Emails are queued in the `email_outbox` table. Nothing is sent unless `MAIL_TRANSPORT=smtp` and the SMTP settings are in `.env`, and you run `php bin/send-emails.php --send`.
 
@@ -109,7 +110,7 @@ curl -L -o stage2/js/bootstrap.bundle.min.js https://cdn.jsdelivr.net/npm/bootst
 
 | Lecture material | Where it is used |
 |---|---|
-| 1b SQL, pp. 40–46 and 58–60 | Browse and the seller list use `LEFT JOIN` with `GROUP BY`, `MAX` and `COUNT` to get each auction's current price and bid count, including auctions with no bids. |
+| 1b SQL, pp. 40–46 and 58–60 | Browse and the seller list use `LEFT JOIN` with `GROUP BY`, `MAX` and `COUNT` to get each auction's current price and bid count, including auctions with no bids. My Bids groups one buyer's bids by auction with `GROUP BY` and `COUNT`, then uses `LEFT JOIN` to the order to find the winner of a sold auction. |
 | 1b SQL, p. 73, and the InnoDB section of Lab 3 | On MySQL, bidding and settlement use transactions and row locks, so reading the highest bid and writing a new one happen one at a time per auction. |
 | 2 Database Design | Buyers and auctions are linked through `Bid`. An order points to the winning bid; foreign keys and unique constraints ensure the winning bid belongs to that auction and each auction has at most one order. |
 | Lab 4, pp. 13–15 | All pages use the shared `db.php` connection and handle forms in PHP. Every query uses PDO bound parameters. |
@@ -126,16 +127,16 @@ Last verified on 4 December 2026 with PHP 8.5.11:
 
 | Suite | Result |
 |---|---|
-| Integration, SQLite | 30 of 30 pass |
-| Integration, MySQL 26.7.0 | 33 of 33 pass (adds three tests for simultaneous bids and settlement) |
+| Integration, SQLite | 31 of 31 pass |
+| Integration, MySQL 26.7.0 | 34 of 34 pass (adds three tests for simultaneous bids and settlement) |
 | Email queue (`mail_worker.php`) | 9 of 9 pass, using a simulated sender |
-| Website (`http_stage2.py`) | 21 of 21 scenario groups pass |
+| Website (`http_stage2.py`) | 22 of 22 scenario groups pass |
 | Apache 2.4.67 (PHP through PHP-FPM) with MySQL, folder placed under the web root | Every page loads for a guest and the four demo accounts; everything outside `stage2/` returns 403 |
-| Real browser | The login pop-up opens, and a bid placed in a second session appears on the listing page without a reload |
+| Real browser | The login pop-up opens, a bid placed in a second session appears on the listing page without a reload, and a new bid changes the My Bids status from Outbid to Winning |
 
 Not verified: MariaDB (the XAMPP default), XAMPP's and MAMP's own Apache and PHP builds, and delivery of real email.
 
-The website test starts its own PHP server on a local port with a temporary SQLite file. It covers valid bids, rejected amounts and invalid input, guests, missing form tokens, late bids, live updates read from a second session, and the outcome notifications for buyer and seller. If `php` is not on the command path, set `PHP_BIN` to the PHP binary (for example MAMP's) before running it.
+The website test starts its own PHP server on a local port with a temporary SQLite file. It covers valid bids, rejected amounts and invalid input, guests, missing form tokens, late bids, live updates read from a second session, the My Bids status before and after an auction closes, and the outcome notifications for buyer and seller. If `php` is not on the command path, set `PHP_BIN` to the PHP binary (for example MAMP's) before running it.
 
 The MySQL integration run empties every table in its database, so it refuses any database name other than `auction_eight_test`:
 

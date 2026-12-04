@@ -333,6 +333,32 @@ run_test('recommendations match peers by category, rank shared auctions higher a
     $pdo->prepare("UPDATE Auction SET status='cancelled' WHERE auctionID=?")->execute([$strong]);
     check(!in_array($strong,array_map(fn($r)=>(int)$r['id'],$service->recommendations($me)),true),'Closed auction recommended');
 });
+run_test('bid standings report winning, outbid, won, lost and unsold for each auction',function()use($service,$pdo,$sellerId,$category){
+    $person=fn(string $tag)=>(int)$service->register('Stand',$tag.'@example.test','StandCheckPass!2026','buyer',$tag)['id'];
+    $me=$person('standme');$other=$person('standother');
+    $list=fn(string $title)=>$service->createAuction($sellerId,auction_data($category,['title'=>$title]));
+    $leading=$list('Stand leading');$behind=$list('Stand behind');$won=$list('Stand won');$lost=$list('Stand lost');$short=$list('Stand below reserve');
+    // Still running: $me leads one auction with a second bid of their own, and is outbid on the other.
+    $service->placeBid($me,$leading,'10.00');$service->placeBid($other,$leading,'11.00');$service->placeBid($me,$leading,'12.50');
+    $service->placeBid($me,$behind,'10.00');$service->placeBid($other,$behind,'14.00');
+    // Finished: one won, one lost, and one whose only bid stayed below the £15 reserve.
+    $service->placeBid($other,$won,'15.00');$service->placeBid($me,$won,'16.00');
+    $service->placeBid($me,$lost,'15.00');$service->placeBid($other,$lost,'16.00');
+    $service->placeBid($me,$short,'10.00');
+    foreach([$won,$lost,$short] as $id) expire($pdo,$id);
+    $service->settleDue();
+    $rows=$service->bidStandings($me);$by=[];foreach($rows as $r) $by[$r['id']]=$r;
+    check(count($rows)===5 && count($by)===5,'Expected one row per auction with a bid, got '.count($rows));
+    check($by[$leading]['standing']==='winning' && $by[$leading]['your_max_cents']===1250 && $by[$leading]['current_cents']===1250 && $by[$leading]['your_bid_count']===2,'Leading bidder not reported as winning');
+    check($by[$behind]['standing']==='outbid' && $by[$behind]['your_max_cents']===1000 && $by[$behind]['current_cents']===1400 && $by[$behind]['min_bid_cents']===1500,'Outbid bidder not reported as outbid');
+    check($by[$won]['standing']==='won' && $by[$won]['current_cents']===1600,'Winning bidder of a sold auction not reported as won');
+    check($by[$lost]['standing']==='lost' && $by[$lost]['your_max_cents']===1500,'Losing bidder of a sold auction not reported as lost');
+    check($by[$short]['standing']==='unsold','A bid below the reserve was not reported as unsold');
+    check(array_map(fn($r)=>$r['running'],$rows)===[true,true,false,false,false],'Running auctions are not listed first');
+    $theirs=[];foreach($service->bidStandings($other) as $r) $theirs[$r['id']]=$r['standing'];
+    check($theirs==[$leading=>'outbid',$behind=>'winning',$won=>'lost',$lost=>'won'],'Second bidder saw the wrong standings: '.json_encode($theirs));
+    rejects(fn()=>$service->bidStandings($sellerId),'A seller-only account could read bid standings');
+});
 run_test('notification and email lists remain scoped to the recipient',function()use($service,$buyerId,$buyer2Id,$bothId,$sellerId,$category){
     $marker='Private watch notification 72851';
     $id=$service->createAuction($sellerId,auction_data($category,['title'=>$marker]));
