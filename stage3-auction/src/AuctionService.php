@@ -3,7 +3,10 @@
 declare(strict_types=1);
 final class AuctionService {
     public function __construct(private PDO $db) {}
-    private function all(string $sql, array $args = []): array { $s=$this->db->prepare($sql); $s->execute($args); return $s->fetchAll(PDO::FETCH_ASSOC); }
+    private function all(string $sql, array $args = []): array {
+        $s=$this->db->prepare($sql); $s->execute($args);
+        return $s->fetchAll(PDO::FETCH_ASSOC);
+    }
     private function one(string $sql, array $args = []): ?array { $r=$this->all($sql,$args); return $r[0]??null; }
     private function run(string $sql, array $args = []): int { $s=$this->db->prepare($sql); $s->execute($args); return $s->rowCount(); }
     private function now(): string { return gmdate('Y-m-d H:i:s'); }
@@ -18,7 +21,11 @@ final class AuctionService {
             } catch(Throwable $e) {
                 if($this->mysql()) { if($this->db->inTransaction()) $this->db->rollBack(); }
                 else { try {$this->db->exec('ROLLBACK');} catch(Throwable) {} }
-                if($e instanceof PDOException && $attempt<2 && (in_array($e->getCode(),['40001','HY000'],true)) && (str_contains($e->getMessage(),'Deadlock') || str_contains($e->getMessage(),'locked') || str_contains($e->getMessage(),'Lock wait'))) { usleep(30000*($attempt+1)); continue; }
+                // A deadlock or a lock timeout is tried again, twice at most, after a short pause.
+                $text=$e->getMessage();
+                $lockError=$e instanceof PDOException && in_array($e->getCode(),['40001','HY000'],true)
+                    && (str_contains($text,'Deadlock') || str_contains($text,'locked') || str_contains($text,'Lock wait'));
+                if($lockError && $attempt<2) { usleep(30000*($attempt+1)); continue; }
                 throw $e;
             }
         }
@@ -42,17 +49,24 @@ final class AuctionService {
     private static function decimal(int $cents): string { return intdiv($cents,100).'.'.str_pad((string)($cents%100),2,'0',STR_PAD_LEFT); }
     /** PDO MySQL DECIMAL and SQLite fixed-decimal TEXT both return exact strings. */
     private static function storedCents(mixed $value): int { return self::cents((string)$value); }
-    private function personName(string $alias): string { return $this->mysql()?"CONCAT($alias.firstName,' ',$alias.lastName)":"$alias.firstName || ' ' || $alias.lastName"; }
+    private function personName(string $alias): string {
+        return $this->mysql()?"CONCAT($alias.firstName,' ',$alias.lastName)":"$alias.firstName || ' ' || $alias.lastName";
+    }
     /** Public bidder labels retain given names and only the family-name initial. */
     private function bidderName(string $alias): string {
-        return $this->mysql()?"CONCAT($alias.firstName,' ',UPPER(SUBSTR($alias.lastName,1,1)))":"$alias.firstName || ' ' || UPPER(SUBSTR($alias.lastName,1,1))";
+        return $this->mysql()
+            ?"CONCAT($alias.firstName,' ',UPPER(SUBSTR($alias.lastName,1,1)))"
+            :"$alias.firstName || ' ' || UPPER(SUBSTR($alias.lastName,1,1))";
     }
     private function auctionColumns(string $alias='a'): string {
-        return "$alias.auctionID AS id,$alias.sellerID AS seller_id,$alias.categoryID AS category_id,$alias.title,$alias.description,$alias.itemCondition AS item_condition,$alias.startingPrice AS starting_cents,$alias.reservePrice AS reserve_cents,$alias.bidIncrement AS increment_cents,$alias.startsAt AS starts_at,$alias.endsAt AS ends_at,$alias.status";
+        return "$alias.auctionID AS id,$alias.sellerID AS seller_id,$alias.categoryID AS category_id,$alias.title,$alias.description,
+            $alias.itemCondition AS item_condition,$alias.startingPrice AS starting_cents,$alias.reservePrice AS reserve_cents,
+            $alias.bidIncrement AS increment_cents,$alias.startsAt AS starts_at,$alias.endsAt AS ends_at,$alias.status";
     }
     public function user(int $id): ?array {
         $row=$this->one("SELECT u.userID AS id,u.firstName AS first_name,u.lastName AS last_name,u.email,u.createdAt AS created_at,
-            CASE WHEN b.userID IS NOT NULL AND s.userID IS NOT NULL THEN 'both' WHEN b.userID IS NOT NULL THEN 'buyer' WHEN s.userID IS NOT NULL THEN 'seller' ELSE NULL END AS role
+            CASE WHEN b.userID IS NOT NULL AND s.userID IS NOT NULL THEN 'both'
+                 WHEN b.userID IS NOT NULL THEN 'buyer' WHEN s.userID IS NOT NULL THEN 'seller' ELSE NULL END AS role
             FROM `User` u LEFT JOIN Buyer b ON b.userID=u.userID LEFT JOIN Seller s ON s.userID=u.userID WHERE u.userID=?",[$id]);
         if($row) $row['name']=trim($row['first_name'].' '.$row['last_name']);
         return $row;
@@ -68,19 +82,27 @@ final class AuctionService {
         if($lastName===null) { $parts=preg_split('/\s+/u',trim($name),2);$firstName=$parts[0]??'';$lastName=$parts[1]??''; }
         else { $firstName=trim($name);$lastName=trim($lastName); }
         $email=strtolower(trim($email));
-        if(mb_strlen($firstName)<1 || mb_strlen($firstName)>100 || mb_strlen($lastName)<1 || mb_strlen($lastName)>100) throw new DomainException('First and last names must each contain 1–100 characters.');
-        if(strlen($email)>255 || !filter_var($email,FILTER_VALIDATE_EMAIL) || preg_match('/[\r\n]/',$email)) throw new DomainException('Enter a valid email address.');
-        if(strlen($password)<12 || strlen($password)>72 || str_contains($password,"\0")) throw new DomainException('Use a password of 12–72 bytes.');
+        foreach([$firstName,$lastName] as $part) {
+            if(mb_strlen($part)<1 || mb_strlen($part)>100) throw new DomainException('First and last names must each contain 1–100 characters.');
+        }
+        $validEmail=strlen($email)<=255 && filter_var($email,FILTER_VALIDATE_EMAIL) && !preg_match('/[\r\n]/',$email);
+        if(!$validEmail) throw new DomainException('Enter a valid email address.');
+        $validPassword=strlen($password)>=12 && strlen($password)<=72 && !str_contains($password,"\0");
+        if(!$validPassword) throw new DomainException('Use a password of 12–72 bytes.');
         if(!in_array($role,['buyer','seller','both'],true)) throw new DomainException('Choose buyer, seller, or both.');
         try {
             return $this->transaction(function()use($firstName,$lastName,$email,$password,$role){
-                $this->run('INSERT INTO `User`(firstName,lastName,email,passwordHash,createdAt) VALUES(?,?,?,?,?)',[$firstName,$lastName,$email,password_hash($password,PASSWORD_DEFAULT),$this->now()]);
+                $this->run('INSERT INTO `User`(firstName,lastName,email,passwordHash,createdAt) VALUES(?,?,?,?,?)',
+                    [$firstName,$lastName,$email,password_hash($password,PASSWORD_DEFAULT),$this->now()]);
                 $id=(int)$this->db->lastInsertId();
                 if($role==='buyer' || $role==='both') $this->run('INSERT INTO Buyer(userID) VALUES(?)',[$id]);
                 if($role==='seller' || $role==='both') $this->run('INSERT INTO Seller(userID) VALUES(?)',[$id]);
                 return $this->user($id);
             });
-        } catch(PDOException $e) {if(in_array($e->getCode(),['23000','23505'],true)) throw new DomainException('An account with this email already exists.'); throw $e;}
+        } catch(PDOException $e) {
+            if(in_array($e->getCode(),['23000','23505'],true)) throw new DomainException('An account with this email already exists.');
+            throw $e;
+        }
     }
     public function authenticate(string $email,string $password): array {
         $row=$this->one('SELECT userID,passwordHash FROM `User` WHERE email=?',[strtolower(trim($email))]);
@@ -90,11 +112,16 @@ final class AuctionService {
         return $this->requireUser((int)$row['userID']);
     }
     public function categories(): array { return $this->all('SELECT categoryID AS id,name,description FROM Category ORDER BY name'); }
-    private function baseSql(string $moreColumns=''): string { return "SELECT ".$this->auctionColumns().", ".$this->personName('u')." AS seller_name,c.name AS category_name,
-        COALESCE((SELECT b.amount FROM Bid b WHERE b.auctionID=a.auctionID ORDER BY CAST(b.amount AS DECIMAL(10,2)) DESC,b.bidID ASC LIMIT 1),a.startingPrice) AS current_cents,
-        (SELECT COUNT(*) FROM Bid b WHERE b.auctionID=a.auctionID) AS bid_count,
-        (SELECT b.buyerID FROM Bid b WHERE b.auctionID=a.auctionID ORDER BY CAST(b.amount AS DECIMAL(10,2)) DESC,b.bidID ASC LIMIT 1) AS leading_buyer_id$moreColumns
-        FROM Auction a JOIN Seller s ON s.userID=a.sellerID JOIN `User` u ON u.userID=s.userID JOIN Category c ON c.categoryID=a.categoryID"; }
+    /** The query behind every auction list: each auction with its seller, category, current price, bid count and leading bidder. */
+    private function baseSql(string $moreColumns=''): string {
+        // The highest bid of an auction: the largest amount first, and the earlier bid if two amounts were equal.
+        $top='FROM Bid b WHERE b.auctionID=a.auctionID ORDER BY CAST(b.amount AS DECIMAL(10,2)) DESC,b.bidID ASC LIMIT 1';
+        return "SELECT ".$this->auctionColumns().", ".$this->personName('u')." AS seller_name,c.name AS category_name,
+            COALESCE((SELECT b.amount $top),a.startingPrice) AS current_cents,
+            (SELECT COUNT(*) FROM Bid b WHERE b.auctionID=a.auctionID) AS bid_count,
+            (SELECT b.buyerID $top) AS leading_buyer_id$moreColumns
+            FROM Auction a JOIN Seller s ON s.userID=a.sellerID JOIN `User` u ON u.userID=s.userID JOIN Category c ON c.categoryID=a.categoryID";
+    }
     private function enrich(array $a): array {
         foreach(['id','seller_id','category_id','bid_count'] as $k) $a[$k]=(int)$a[$k];
         foreach(['starting_cents','increment_cents','current_cents'] as $k) $a[$k]=self::storedCents($a[$k]);
@@ -113,7 +140,13 @@ final class AuctionService {
         if(!empty($filters['category'])) {$where[]='a.categoryID=?';$args[]=(int)$filters['category'];}
         $status=$filters['status']??'open';
         if(in_array($status,['open','sold','unsold','cancelled'],true)) {$where[]='a.status=?';$args[]=$status;}
-        $sort=['ending'=>'a.endsAt ASC,a.auctionID ASC','price_asc'=>'CAST(current_cents AS DECIMAL(10,2)) ASC,a.auctionID ASC','price_desc'=>'CAST(current_cents AS DECIMAL(10,2)) DESC,a.auctionID ASC','newest'=>'a.auctionID DESC'][$filters['sort']??'ending']??'a.endsAt ASC,a.auctionID ASC';
+        $sorts=[
+            'ending'=>'a.endsAt ASC,a.auctionID ASC',
+            'price_asc'=>'CAST(current_cents AS DECIMAL(10,2)) ASC,a.auctionID ASC',
+            'price_desc'=>'CAST(current_cents AS DECIMAL(10,2)) DESC,a.auctionID ASC',
+            'newest'=>'a.auctionID DESC',
+        ];
+        $sort=$sorts[$filters['sort']??'ending']??$sorts['ending'];
         return array_map($this->enrich(...),$this->all($this->baseSql().($where?' WHERE '.implode(' AND ',$where):'').' ORDER BY '.$sort,$args));
     }
     public function auction(int $id,?int $viewerId=null): array {
@@ -122,10 +155,17 @@ final class AuctionService {
             $a=$this->one($this->baseSql().' WHERE a.auctionID=?',[$id]);
             if(!$a) throw new DomainException('Auction not found.');
             $a=$this->enrich($a);
-            $a['bids']=$this->all('SELECT b.bidID AS id,b.buyerID AS buyer_id,'. $this->bidderName('u').' AS buyer_name,b.amount AS amount_cents,b.placedAt AS created_at FROM Bid b JOIN Buyer r ON r.userID=b.buyerID JOIN `User` u ON u.userID=r.userID WHERE b.auctionID=? ORDER BY b.placedAt DESC,b.bidID DESC',[$id]);
+            $a['bids']=$this->all('SELECT b.bidID AS id,b.buyerID AS buyer_id,'.$this->bidderName('u').' AS buyer_name,
+                    b.amount AS amount_cents,b.placedAt AS created_at
+                FROM Bid b JOIN Buyer r ON r.userID=b.buyerID JOIN `User` u ON u.userID=r.userID
+                WHERE b.auctionID=? ORDER BY b.placedAt DESC,b.bidID DESC',[$id]);
             foreach($a['bids'] as &$bid) $bid['amount_cents']=self::storedCents($bid['amount_cents']);unset($bid);
-            $a['watching']=$viewerId!==null && $this->one('SELECT buyerID AS buyer_id FROM WatchlistEntry WHERE buyerID=? AND auctionID=?',[$viewerId,$id])!==null;
-            $a['order']=$this->one('SELECT o.orderID AS id,o.status,o.createdAt AS created_at,'. $this->bidderName('u').' AS winner_name,b.amount AS winning_cents FROM SaleOrder o JOIN Bid b ON b.auctionID=o.auctionID AND b.bidID=o.winningBidID JOIN `User` u ON u.userID=b.buyerID WHERE o.auctionID=?',[$id]);
+            $a['watching']=$viewerId!==null
+                && $this->one('SELECT buyerID AS buyer_id FROM WatchlistEntry WHERE buyerID=? AND auctionID=?',[$viewerId,$id])!==null;
+            $a['order']=$this->one('SELECT o.orderID AS id,o.status,o.createdAt AS created_at,'.$this->bidderName('u').' AS winner_name,
+                    b.amount AS winning_cents
+                FROM SaleOrder o JOIN Bid b ON b.auctionID=o.auctionID AND b.bidID=o.winningBidID JOIN `User` u ON u.userID=b.buyerID
+                WHERE o.auctionID=?',[$id]);
             if($a['order']) $a['order']['winning_cents']=self::storedCents($a['order']['winning_cents']);
             return $a;
         });
@@ -152,7 +192,11 @@ final class AuctionService {
         $start=empty($input['starts_at'])?$this->now():$this->date((string)$input['starts_at']);
         $end=$this->date((string)($input['ends_at']??''));
         if($end<=$this->now() || $end<=$start) throw new DomainException('End time must be in the future and after the start.');
-        $this->run('INSERT INTO Auction(sellerID,categoryID,title,description,itemCondition,startingPrice,reservePrice,bidIncrement,startsAt,endsAt,status) VALUES(?,?,?,?,?,?,?,?,?,?,?)',[$userId,$category,$title,$description,$condition,self::decimal($starting),$reserve===null?null:self::decimal($reserve),self::decimal($increment),$start,$end,'open']);
+        $this->run('INSERT INTO Auction(sellerID,categoryID,title,description,itemCondition,
+                startingPrice,reservePrice,bidIncrement,startsAt,endsAt,status)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+            [$userId,$category,$title,$description,$condition,self::decimal($starting),$reserve===null?null:self::decimal($reserve),
+             self::decimal($increment),$start,$end,'open']);
         return (int)$this->db->lastInsertId();
     }
     private function lockedAuction(int $id): array {
@@ -163,16 +207,24 @@ final class AuctionService {
         return $a;
     }
     private function topBid(int $id): ?array {
-        $bid=$this->one('SELECT bidID AS id,auctionID AS auction_id,buyerID AS buyer_id,amount AS amount_cents,placedAt AS created_at FROM Bid WHERE auctionID=? ORDER BY CAST(amount AS DECIMAL(10,2)) DESC,bidID ASC LIMIT 1',[$id]);
+        $bid=$this->one('SELECT bidID AS id,auctionID AS auction_id,buyerID AS buyer_id,amount AS amount_cents,placedAt AS created_at
+            FROM Bid WHERE auctionID=? ORDER BY CAST(amount AS DECIMAL(10,2)) DESC,bidID ASC LIMIT 1',[$id]);
         if($bid) $bid['amount_cents']=self::storedCents($bid['amount_cents']);
         return $bid;
     }
     private function notify(int $userId,int $auctionId,string $kind,string $message): void {
         $user=$this->requireUser($userId);
         $now=$this->now();
-        $this->run('INSERT INTO notifications(user_id,auction_id,kind,message,created_at) VALUES(?,?,?,?,?)',[$userId,$auctionId,$kind,$message,$now]);
+        $this->run('INSERT INTO notifications(user_id,auction_id,kind,message,created_at) VALUES(?,?,?,?,?)',
+            [$userId,$auctionId,$kind,$message,$now]);
         $notification=(int)$this->db->lastInsertId();
-        $this->run('INSERT INTO email_outbox(notification_id,recipient,subject,body,status,attempts,created_at) VALUES(?,?,?,?,?,?,?)',[$notification,$user['email'],'Auction-it: '.str_replace('_',' ',$kind),$message.' (Auction #'.$auctionId.')','queued',0,$now]);
+        $this->run('INSERT INTO email_outbox(notification_id,recipient,subject,body,status,attempts,created_at) VALUES(?,?,?,?,?,?,?)',
+            [$notification,$user['email'],'Auction-it: '.str_replace('_',' ',$kind),$message.' (Auction #'.$auctionId.')','queued',0,$now]);
+    }
+    /** The buyers watching an auction, lowest user ID first. */
+    private function watcherIds(int $auctionId): array {
+        $rows=$this->all('SELECT buyerID AS buyer_id FROM WatchlistEntry WHERE auctionID=? ORDER BY buyerID',[$auctionId]);
+        return array_map(fn($w)=>(int)$w['buyer_id'],$rows);
     }
     public function placeBid(int $userId,int $auctionId,string $amount): int {
         $this->requireUser($userId,'buyer'); $cents=self::cents($amount);
@@ -186,14 +238,15 @@ final class AuctionService {
             if($cents<$min) throw new DomainException('Bid at least £'.number_format($min/100,2,'.','').'.');
             $this->run('INSERT INTO Bid(auctionID,buyerID,amount,placedAt) VALUES(?,?,?,?)',[$auctionId,$userId,self::decimal($cents),$now]);
             $bidId=(int)$this->db->lastInsertId();
-            $notified=[];
+            $notified=[];$amount=number_format($cents/100,2,'.','');
             if($top && (int)$top['buyer_id']!==$userId) {
-                $this->notify((int)$top['buyer_id'],$auctionId,'outbid','You were outbid on '.$a['title'].'. The highest bid is now £'.number_format($cents/100,2,'.','').'.');
+                $this->notify((int)$top['buyer_id'],$auctionId,'outbid','You were outbid on '.$a['title'].'. The highest bid is now £'.$amount.'.');
                 $notified[]=(int)$top['buyer_id'];
             }
-            foreach($this->all('SELECT buyerID AS buyer_id FROM WatchlistEntry WHERE auctionID=? ORDER BY buyerID',[$auctionId]) as $w) {
-                $uid=(int)$w['buyer_id'];
-                if($uid!==$userId && !in_array($uid,$notified,true)) $this->notify($uid,$auctionId,'watched_bid','A new bid of £'.number_format($cents/100,2,'.','').' was placed on '.$a['title'].'.');
+            // Watchers hear about the bid too, except the bidder and the buyer who was just told they were outbid.
+            foreach($this->watcherIds($auctionId) as $uid) {
+                if($uid===$userId || in_array($uid,$notified,true)) continue;
+                $this->notify($uid,$auctionId,'watched_bid','A new bid of £'.$amount.' was placed on '.$a['title'].'.');
             }
             return $bidId;
         });
@@ -204,7 +257,8 @@ final class AuctionService {
             $a=$this->lockedAuction($auctionId);
             if($watch) {
                 if((int)$a['seller_id']===$userId) throw new DomainException('Your own auctions are already under My Listings.');
-                if(!$this->one('SELECT buyerID AS buyer_id FROM WatchlistEntry WHERE buyerID=? AND auctionID=?',[$userId,$auctionId])) $this->run('INSERT INTO WatchlistEntry(buyerID,auctionID,watchedAt) VALUES(?,?,?)',[$userId,$auctionId,$this->now()]);
+                $watching=$this->one('SELECT buyerID AS buyer_id FROM WatchlistEntry WHERE buyerID=? AND auctionID=?',[$userId,$auctionId]);
+                if(!$watching) $this->run('INSERT INTO WatchlistEntry(buyerID,auctionID,watchedAt) VALUES(?,?,?)',[$userId,$auctionId,$this->now()]);
             } else $this->run('DELETE FROM WatchlistEntry WHERE buyerID=? AND auctionID=?',[$userId,$auctionId]);
         });
     }
@@ -215,11 +269,15 @@ final class AuctionService {
         $this->transaction(function()use($userId,$auctionId,$title,$description,$condition,$category){
             $a=$this->lockedAuction($auctionId);
             if((int)$a['seller_id']!==$userId) throw new DomainException('Only the seller can edit this auction.');
-            if($a['status']!=='open' || $a['ends_at']<=$this->now() || $this->topBid($auctionId)) throw new DomainException('Only an unbid, unexpired open auction can be edited.');
+            $editable=$a['status']==='open' && $a['ends_at']>$this->now() && !$this->topBid($auctionId);
+            if(!$editable) throw new DomainException('Only an unbid, unexpired open auction can be edited.');
             // Saving the form without a change writes nothing and notifies nobody.
-            if($title===$a['title'] && $description===$a['description'] && $condition===$a['item_condition'] && $category===(int)$a['category_id']) return;
-            $this->run('UPDATE Auction SET title=?,description=?,itemCondition=?,categoryID=? WHERE auctionID=?',[$title,$description,$condition,$category,$auctionId]);
-            foreach($this->all('SELECT buyerID AS buyer_id FROM WatchlistEntry WHERE auctionID=? ORDER BY buyerID',[$auctionId]) as $w) $this->notify((int)$w['buyer_id'],$auctionId,'updated',$title.' was updated by its seller.');
+            $unchanged=$title===$a['title'] && $description===$a['description']
+                && $condition===$a['item_condition'] && $category===(int)$a['category_id'];
+            if($unchanged) return;
+            $this->run('UPDATE Auction SET title=?,description=?,itemCondition=?,categoryID=? WHERE auctionID=?',
+                [$title,$description,$condition,$category,$auctionId]);
+            foreach($this->watcherIds($auctionId) as $uid) $this->notify($uid,$auctionId,'updated',$title.' was updated by its seller.');
         });
     }
     public function cancelAuction(int $userId,int $auctionId): void {
@@ -227,9 +285,10 @@ final class AuctionService {
         $this->transaction(function()use($userId,$auctionId){
             $a=$this->lockedAuction($auctionId);
             if((int)$a['seller_id']!==$userId) throw new DomainException('Only the seller can cancel this auction.');
-            if($a['status']!=='open' || $a['ends_at']<=$this->now() || $this->topBid($auctionId)) throw new DomainException('Only an unbid, unexpired open auction can be cancelled.');
+            $cancellable=$a['status']==='open' && $a['ends_at']>$this->now() && !$this->topBid($auctionId);
+            if(!$cancellable) throw new DomainException('Only an unbid, unexpired open auction can be cancelled.');
             $this->run("UPDATE Auction SET status='cancelled' WHERE auctionID=?",[$auctionId]);
-            foreach($this->all('SELECT buyerID AS buyer_id FROM WatchlistEntry WHERE auctionID=? ORDER BY buyerID',[$auctionId]) as $w) $this->notify((int)$w['buyer_id'],$auctionId,'cancelled',$a['title'].' was cancelled by its seller.');
+            foreach($this->watcherIds($auctionId) as $uid) $this->notify($uid,$auctionId,'cancelled',$a['title'].' was cancelled by its seller.');
         });
     }
     public function settleDue(): int {
@@ -243,14 +302,19 @@ final class AuctionService {
                 $this->run('UPDATE Auction SET status=? WHERE auctionID=?',[$sold?'sold':'unsold',$a['id']]);
                 $people=[(int)$a['seller_id']=>true];
                 if($sold) {
-                    $this->run("INSERT INTO SaleOrder(auctionID,winningBidID,status,createdAt) VALUES(?,?,'awaiting_payment',?)",[$a['id'],$top['id'],$this->now()]);
+                    $this->run("INSERT INTO SaleOrder(auctionID,winningBidID,status,createdAt) VALUES(?,?,'awaiting_payment',?)",
+                        [$a['id'],$top['id'],$this->now()]);
                     $people[(int)$top['buyer_id']]=true;
                 }
-                foreach($this->all('SELECT DISTINCT buyerID AS buyer_id FROM Bid WHERE auctionID=? UNION SELECT buyerID AS buyer_id FROM WatchlistEntry WHERE auctionID=?',[$a['id'],$a['id']]) as $r) $people[(int)$r['buyer_id']]=true;
+                // The seller, the winner, every bidder and every watcher hear the outcome, each of them once.
+                $involved=$this->all('SELECT DISTINCT buyerID AS buyer_id FROM Bid WHERE auctionID=?
+                    UNION SELECT buyerID AS buyer_id FROM WatchlistEntry WHERE auctionID=?',[$a['id'],$a['id']]);
+                foreach($involved as $r) $people[(int)$r['buyer_id']]=true;
                 ksort($people);
+                $result=$sold?' sold for £'.number_format((int)$top['amount_cents']/100,2,'.','').'.':' ended without a qualifying winning bid.';
                 foreach(array_keys($people) as $uid) {
                     $outcome=$sold?'sold':'unsold';
-                    $message=$a['title'].($sold?' sold for £'.number_format((int)$top['amount_cents']/100,2,'.','').'.':' ended without a qualifying winning bid.');
+                    $message=$a['title'].$result;
                     if($sold && $uid===(int)$top['buyer_id']) { $outcome='won';$message='You won! '.$message; }
                     elseif($uid===(int)$a['seller_id']) $message='Your auction '.$message;
                     $this->notify($uid,(int)$a['id'],$outcome,$message);
@@ -260,11 +324,23 @@ final class AuctionService {
         }
         return $count;
     }
-    public function notifications(int $userId): array { $this->requireUser($userId);return $this->all('SELECT * FROM notifications WHERE user_id=? ORDER BY id DESC',[$userId]); }
+    public function notifications(int $userId): array {
+        $this->requireUser($userId);
+        return $this->all('SELECT * FROM notifications WHERE user_id=? ORDER BY id DESC',[$userId]);
+    }
     /** How many of this user's notifications are unread. The navigation bar shows this number on every page. */
-    public function unreadCount(int $userId): int { return (int)$this->one('SELECT COUNT(*) AS unread FROM notifications WHERE user_id=? AND read_at IS NULL',[$userId])['unread']; }
-    public function markRead(int $userId): void { $this->requireUser($userId);$this->run('UPDATE notifications SET read_at=? WHERE user_id=? AND read_at IS NULL',[$this->now(),$userId]); }
-    public function emails(int $userId): array { $this->requireUser($userId);return $this->all('SELECT e.id,e.subject,e.body,e.status,e.attempts,e.created_at,e.sent_at FROM email_outbox e JOIN notifications n ON n.id=e.notification_id WHERE n.user_id=? ORDER BY e.id DESC',[$userId]); }
+    public function unreadCount(int $userId): int {
+        return (int)$this->one('SELECT COUNT(*) AS unread FROM notifications WHERE user_id=? AND read_at IS NULL',[$userId])['unread'];
+    }
+    public function markRead(int $userId): void {
+        $this->requireUser($userId);
+        $this->run('UPDATE notifications SET read_at=? WHERE user_id=? AND read_at IS NULL',[$this->now(),$userId]);
+    }
+    public function emails(int $userId): array {
+        $this->requireUser($userId);
+        return $this->all('SELECT e.id,e.subject,e.body,e.status,e.attempts,e.created_at,e.sent_at
+            FROM email_outbox e JOIN notifications n ON n.id=e.notification_id WHERE n.user_id=? ORDER BY e.id DESC',[$userId]);
+    }
     public function recommendations(int $userId): array {
         // Collaborative filtering in one query ("the sorts of things similar buyers are currently bidding on").
         // peer: every other buyer who has bid in a category this buyer has bid in. Similarity is
@@ -295,12 +371,18 @@ final class AuctionService {
         // Load the display details (current price, bid count, seller) for the ranked auctions.
         $ids=array_map(fn($r)=>(int)$r['auction_id'],$ranked);
         $details=[];
-        foreach($this->all($this->baseSql().' WHERE a.auctionID IN ('.implode(',',array_fill(0,count($ids),'?')).')',$ids) as $row) { $row=$this->enrich($row);$details[$row['id']]=$row; }
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        foreach($this->all($this->baseSql().' WHERE a.auctionID IN ('.$marks.')',$ids) as $row) {
+            $row=$this->enrich($row);$details[$row['id']]=$row;
+        }
         $rows=[];
         foreach($ranked as $r) { $a=$details[(int)$r['auction_id']];$a['score']=(int)$r['score'];$rows[]=$a; }
         return $rows;
     }
-    /** Order for the buyer's lists: running auctions first, the soonest to end at the top; then finished ones, most recent first. The rows must arrive ordered by end time. */
+    /**
+     * Order for the buyer's lists: running auctions first, the soonest to end at the top; then finished ones, most recent first.
+     * The rows must arrive ordered by end time.
+     */
     private function runningFirst(array $rows,string $now): array {
         $running=[];$ended=[];
         foreach($rows as $r) { if($r['status']==='open' && $r['ends_at']>$now) $running[]=$r; else $ended[]=$r; }
@@ -343,9 +425,11 @@ final class AuctionService {
     public function watchlist(int $userId): array {
         $this->requireUser($userId,'buyer');$now=$this->now();
         // winner_id: the buyer whose bid is recorded on the order, present only when the auction was sold.
-        $winner=',(SELECT won.buyerID FROM SaleOrder o JOIN Bid won ON won.auctionID=o.auctionID AND won.bidID=o.winningBidID WHERE o.auctionID=a.auctionID) AS winner_id';
+        $winner=',(SELECT won.buyerID FROM SaleOrder o JOIN Bid won ON won.auctionID=o.auctionID AND won.bidID=o.winningBidID
+            WHERE o.auctionID=a.auctionID) AS winner_id';
         // Joining the buyer's watchlist rows to the auctions reads only the watched auctions.
-        $rows=$this->all($this->baseSql($winner).' JOIN WatchlistEntry w ON w.auctionID=a.auctionID WHERE w.buyerID=? ORDER BY a.endsAt ASC,a.auctionID ASC',[$userId]);
+        $rows=$this->all($this->baseSql($winner).' JOIN WatchlistEntry w ON w.auctionID=a.auctionID
+            WHERE w.buyerID=? ORDER BY a.endsAt ASC,a.auctionID ASC',[$userId]);
         foreach($rows as &$r) {
             $r=$this->enrich($r);
             $r['winner_id']=$r['winner_id']===null?null:(int)$r['winner_id'];
@@ -364,7 +448,8 @@ final class AuctionService {
         $this->requireUser($userId);
         // The winning bid links the order to its buyer; the auction links it to its seller.
         // Only the two people in a sale see each other's full name and email.
-        $rows=$this->all('SELECT o.orderID AS order_id,o.auctionID AS auction_id,o.status AS order_status,o.createdAt AS created_at,a.title,b.amount AS winning_cents,
+        $rows=$this->all('SELECT o.orderID AS order_id,o.auctionID AS auction_id,o.status AS order_status,o.createdAt AS created_at,
+                a.title,b.amount AS winning_cents,
                 a.sellerID AS seller_id,'.$this->personName('su').' AS seller_name,su.email AS seller_email,
                 b.buyerID AS buyer_id,'.$this->personName('bu').' AS buyer_name,bu.email AS buyer_email
             FROM SaleOrder o
@@ -377,7 +462,8 @@ final class AuctionService {
         $orders=[];
         foreach($rows as $r) {
             $bought=(int)$r['buyer_id']===$userId;
-            $orders[]=['order_id'=>(int)$r['order_id'],'auction_id'=>(int)$r['auction_id'],'title'=>$r['title'],'order_status'=>$r['order_status'],'created_at'=>$r['created_at'],
+            $orders[]=['order_id'=>(int)$r['order_id'],'auction_id'=>(int)$r['auction_id'],'title'=>$r['title'],
+                'order_status'=>$r['order_status'],'created_at'=>$r['created_at'],
                 'winning_cents'=>self::storedCents($r['winning_cents']),'role'=>$bought?'bought':'sold',
                 'other_name'=>$bought?$r['seller_name']:$r['buyer_name'],'other_email'=>$bought?$r['seller_email']:$r['buyer_email']];
         }
@@ -393,8 +479,11 @@ final class AuctionService {
             // Another seller's order gets the same answer as a missing one.
             if(!$o || (int)$o['seller_id']!==$userId) throw new DomainException('Order not found.');
             // The status test is part of the UPDATE, so two requests at once cannot both complete the order.
-            if($this->run("UPDATE SaleOrder SET status='completed' WHERE orderID=? AND status='awaiting_payment'",[$orderId])!==1) throw new DomainException('This order is already completed.');
-            $this->notify((int)$o['buyer_id'],(int)$o['auction_id'],'order_completed','The seller confirmed your payment of £'.number_format(self::storedCents($o['winning_cents'])/100,2,'.','').' for '.$o['title'].'. Your order is complete.');
+            $completed=$this->run("UPDATE SaleOrder SET status='completed' WHERE orderID=? AND status='awaiting_payment'",[$orderId]);
+            if($completed!==1) throw new DomainException('This order is already completed.');
+            $paid=number_format(self::storedCents($o['winning_cents'])/100,2,'.','');
+            $this->notify((int)$o['buyer_id'],(int)$o['auction_id'],'order_completed',
+                'The seller confirmed your payment of £'.$paid.' for '.$o['title'].'. Your order is complete.');
         });
     }
 }
