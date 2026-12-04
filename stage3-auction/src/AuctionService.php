@@ -90,10 +90,10 @@ final class AuctionService {
         return $this->requireUser((int)$row['userID']);
     }
     public function categories(): array { return $this->all('SELECT categoryID AS id,name,description FROM Category ORDER BY name'); }
-    private function baseSql(): string { return "SELECT ".$this->auctionColumns().", ".$this->personName('u')." AS seller_name,c.name AS category_name,
+    private function baseSql(string $moreColumns=''): string { return "SELECT ".$this->auctionColumns().", ".$this->personName('u')." AS seller_name,c.name AS category_name,
         COALESCE((SELECT b.amount FROM Bid b WHERE b.auctionID=a.auctionID ORDER BY CAST(b.amount AS DECIMAL(10,2)) DESC,b.bidID ASC LIMIT 1),a.startingPrice) AS current_cents,
         (SELECT COUNT(*) FROM Bid b WHERE b.auctionID=a.auctionID) AS bid_count,
-        (SELECT b.buyerID FROM Bid b WHERE b.auctionID=a.auctionID ORDER BY CAST(b.amount AS DECIMAL(10,2)) DESC,b.bidID ASC LIMIT 1) AS leading_buyer_id
+        (SELECT b.buyerID FROM Bid b WHERE b.auctionID=a.auctionID ORDER BY CAST(b.amount AS DECIMAL(10,2)) DESC,b.bidID ASC LIMIT 1) AS leading_buyer_id$moreColumns
         FROM Auction a JOIN Seller s ON s.userID=a.sellerID JOIN `User` u ON u.userID=s.userID JOIN Category c ON c.categoryID=a.categoryID"; }
     private function enrich(array $a): array {
         foreach(['id','seller_id','category_id','bid_count'] as $k) $a[$k]=(int)$a[$k];
@@ -318,12 +318,25 @@ final class AuctionService {
         unset($r);
         return $this->runningFirst($rows,$now);
     }
-    /** The auctions on this buyer's watchlist, with the same price and bid details as the browse list. */
+    /** The auctions on this buyer's watchlist, with the same price and bid details as the browse list, and the outcome of each. */
     public function watchlist(int $userId): array {
-        $this->requireUser($userId,'buyer');
+        $this->requireUser($userId,'buyer');$now=$this->now();
+        // winner_id: the buyer whose bid is recorded on the order, present only when the auction was sold.
+        $winner=',(SELECT won.buyerID FROM SaleOrder o JOIN Bid won ON won.auctionID=o.auctionID AND won.bidID=o.winningBidID WHERE o.auctionID=a.auctionID) AS winner_id';
         // Joining the buyer's watchlist rows to the auctions reads only the watched auctions.
-        $rows=$this->all($this->baseSql().' JOIN WatchlistEntry w ON w.auctionID=a.auctionID WHERE w.buyerID=? ORDER BY a.endsAt ASC,a.auctionID ASC',[$userId]);
-        return $this->runningFirst(array_map($this->enrich(...),$rows),$this->now());
+        $rows=$this->all($this->baseSql($winner).' JOIN WatchlistEntry w ON w.auctionID=a.auctionID WHERE w.buyerID=? ORDER BY a.endsAt ASC,a.auctionID ASC',[$userId]);
+        foreach($rows as &$r) {
+            $r=$this->enrich($r);
+            $r['winner_id']=$r['winner_id']===null?null:(int)$r['winner_id'];
+            $r['outcome']=match(true) {
+                $r['status']==='open' && $r['ends_at']>$now => 'running',
+                $r['status']==='open' => 'closing', // past its end time, not settled yet
+                $r['status']==='sold' => $r['winner_id']===$userId?'won':'sold',
+                default => $r['status'], // 'unsold' or 'cancelled'
+            };
+        }
+        unset($r);
+        return $this->runningFirst($rows,$now);
     }
     /** The orders this user is part of, as the winning buyer ('bought') or as the seller ('sold'), newest first. */
     public function orders(int $userId): array {

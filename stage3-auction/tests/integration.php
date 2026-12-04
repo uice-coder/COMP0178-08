@@ -381,6 +381,31 @@ run_test('watchlist lists only the buyer\'s watched auctions with current prices
     check($ids($me)===[$sooner,$ended],'Removed auction stayed on the watchlist');
     rejects(fn()=>$service->watchlist($sellerId),'A seller-only account could read a watchlist');
 });
+run_test('watchlist reports running, won, sold, unsold and cancelled for each watched auction',function()use($service,$pdo,$sellerId,$category){
+    $person=fn(string $tag)=>(int)$service->register('Outcome',$tag.'@example.test','OutcomeCheckPass!2026','buyer',$tag)['id'];
+    $me=$person('outcomeme');$other=$person('outcomeother');
+    $list=fn(string $title)=>$service->createAuction($sellerId,auction_data($category,['title'=>$title]));
+    $running=$list('Outcome running');$won=$list('Outcome won');$sold=$list('Outcome sold');$short=$list('Outcome below reserve');$unbid=$list('Outcome no bids');$cancelled=$list('Outcome cancelled');
+    foreach([$running,$won,$sold,$short,$unbid,$cancelled] as $id) $service->watch($me,$id);
+    // $other also watches the auction that $me wins, to see it from the losing side.
+    $service->watch($other,$won);
+    $service->placeBid($other,$won,'15.00');$service->placeBid($me,$won,'16.00');
+    // $me only watches this one; $other buys it. The next bid stays below the £15 reserve.
+    $service->placeBid($other,$sold,'17.00');
+    $service->placeBid($me,$short,'10.00');
+    $service->cancelAuction($sellerId,$cancelled);
+    foreach([$won,$sold,$short,$unbid] as $id) expire($pdo,$id);
+    $outcomes=fn(int $user)=>array_column($service->watchlist($user),'outcome','id');
+    check($outcomes($me)[$won]==='closing','An auction past its end time was not reported as closing before it was settled');
+    $service->settleDue();
+    $mine=$outcomes($me);
+    check($mine==[$running=>'running',$won=>'won',$sold=>'sold',$short=>'unsold',$unbid=>'unsold',$cancelled=>'cancelled'],'Watcher saw the wrong outcomes: '.json_encode($mine));
+    $rows=[];foreach($service->watchlist($me) as $r) $rows[$r['id']]=$r;
+    check($rows[$won]['winner_id']===$me && $rows[$sold]['winner_id']===$other,'The winner was not read from the order');
+    check($rows[$running]['winner_id']===null && $rows[$short]['winner_id']===null && $rows[$cancelled]['winner_id']===null,'An auction without an order reported a winner');
+    check($rows[$sold]['current_cents']===1700 && $rows[$short]['bid_count']===1 && $rows[$unbid]['bid_count']===0,'Outcome rows lost their price or bid count');
+    check($outcomes($other)==[$won=>'sold'],'The losing watcher did not see the auction as sold to someone else');
+});
 run_test('orders show both parties and only the seller can complete an order, once',function()use($service,$pdo,$sellerId,$buyerId,$buyer2Id,$bothId,$category){
     $title='Order completion 51973';
     $id=$service->createAuction($sellerId,auction_data($category,['title'=>$title]));

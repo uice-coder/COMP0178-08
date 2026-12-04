@@ -108,8 +108,18 @@ def run(url, database):
         guest_fragment = request(guest, listing + '&refresh=1')
         assert 'action="watchlist_action.php"' not in guest_fragment
         assert 'action="cancel_auction.php"' not in guest_fragment
-        assert '$_SESSION' not in guest_fragment and 'Condition:' not in guest_fragment
-        assert '<strong>Condition:</strong> Used — good' in request(guest, listing)
+        # The item details are in the part of the page that loads once, not in the refreshed part.
+        assert '$_SESSION' not in guest_fragment
+        assert not any(label in guest_fragment for label in ('Category:', 'Seller:', 'Condition:'))
+        detail_page = request(guest, listing)
+        sports_id = scalar("SELECT categoryID FROM Category WHERE name='Sports'")
+        assert f'<strong>Category:</strong> <a href="browse.php?cat={sports_id}">Sports</a>' in detail_page
+        assert 'City bicycle' in request(guest, f'browse.php?cat={sports_id}')
+        assert '<strong>Seller:</strong> Alex R</li>' in detail_page
+        assert '<strong>Seller:</strong> Alex R (you)</li>' in request(seller, listing)
+        assert '<strong>Condition:</strong> Used — good' in detail_page
+        lamp_page = request(guest, 'listing.php?item_id=3')
+        assert '>Home &amp; Garden</a>' in lamp_page and '<strong>Seller:</strong> OakAndVinyl C</li>' in lamp_page
         done('detail form permissions and clean polling fragment')
 
         # The demo has 13 running auctions: ten on the first Browse page and three on the second.
@@ -136,7 +146,7 @@ def run(url, database):
         request(seller, 'recommendations.php', expected=403)
         done('collaborative recommendation rendering and seller restriction')
 
-        # The initial buyer watches the bicycle and camera. Rival watches neither.
+        # The initial buyer watches the bicycle and camera, and four finished auctions. Rival watches none of them.
         watch_page = request(buyer, 'mywatchlist.php')
         assert 'Compact film camera' in watch_page and 'Oak desk lamp' not in watch_page
         # The bicycle ends a day before the camera, so it is listed first.
@@ -145,6 +155,29 @@ def run(url, database):
         request(seller, 'mywatchlist.php', expected=403)
         request(guest, 'mywatchlist.php', expected=403)
         done('watchlist rendering, isolation and roles')
+
+        # Each finished auction on the watchlist shows a badge and a note; a running one shows neither.
+        def row(page, title):
+            start = page.index(title)
+            return page[start:page.index('</li>', start)]
+        assert 'badge' not in row(watch_page, 'City bicycle') and 'remaining' in row(watch_page, 'City bicycle')
+        assert watch_page.index('Compact film camera') < watch_page.index('Completed demo: reading chair')
+        assert '<span class="badge badge-success">Won</span> You won it for £35.00. It is under My Orders.' in row(watch_page, 'Completed demo: reading chair')
+        assert '<span class="badge badge-secondary">Sold</span> Sold to another buyer for £24.00.' in row(watch_page, 'Completed demo: desk organiser')
+        assert '<span class="badge badge-secondary">Not sold</span> The reserve price was not met.' in row(watch_page, 'Completed demo: record player')
+        stove_row = row(watch_page, 'Cancelled demo: camping stove')
+        assert '<span class="badge badge-secondary">Cancelled</span> The seller cancelled this auction.' in stove_row
+        assert 'This auction was cancelled' in stove_row and 'remaining' not in stove_row
+        # The record player's £60 reserve stays hidden from the watcher.
+        assert '£60.00' not in watch_page
+        # Watching before the auction finished brought the buyer a notification for each of these two.
+        buyer_notices = request(buyer, 'notifications.php')
+        assert 'Completed demo: desk organiser sold for £24.00.' in buyer_notices
+        assert 'Cancelled demo: camping stove was cancelled by its seller.' in buyer_notices
+        # The seller's own list says the same about a cancelled auction.
+        own_stove = row(request(both, 'mylistings.php'), 'Cancelled demo: camping stove')
+        assert 'This auction was cancelled' in own_stove and 'remaining' not in own_stove
+        done('watchlist shows the outcome of finished auctions without the reserve price')
 
         watch_token = csrf_token(request(buyer, 'listing.php?item_id=2'), 'watchlist_action.php')
         watch = {'auction_id': 2, 'action': 'unwatch', 'csrf_token': watch_token}
@@ -358,12 +391,20 @@ def run(url, database):
             db.execute("UPDATE Auction SET endsAt=datetime('now', '-1 minute') WHERE auctionID=?", (auction_id,))
             db.commit()
             return auction_id
+        # The buyer watches two of them first, to read the outcome from My Watchlist afterwards.
+        for title in ('Database book collection', 'Oak desk lamp'):
+            watched_id = scalar('SELECT auctionID FROM Auction WHERE title=?', (title,))
+            watched_token = csrf_token(request(buyer, f'listing.php?item_id={watched_id}'), 'watchlist_action.php')
+            request(buyer, 'watchlist_action.php', {'auction_id': watched_id, 'action': 'watch', 'csrf_token': watched_token})
         books_id = end_now('Database book collection')
         assert 'Database book collection' not in request(guest, 'browse.php')
         assert scalar('SELECT status FROM Auction WHERE auctionID=?', (books_id,)) == 'unsold'
         assert 'Your auction Database book collection ended without a qualifying winning bid.' in request(seller, 'notifications.php')
         lamp_id = end_now('Oak desk lamp')
-        request(buyer, 'mywatchlist.php')
+        # The page load that closes the lamp auction already shows its outcome.
+        closed_page = request(buyer, 'mywatchlist.php')
+        assert '<span class="badge badge-success">Won</span> You won it for £15.00.' in row(closed_page, 'Oak desk lamp')
+        assert '<span class="badge badge-secondary">Not sold</span> No bids.' in row(closed_page, 'Database book collection')
         assert scalar('SELECT status FROM Auction WHERE auctionID=?', (lamp_id,)) == 'sold'
         assert scalar('SELECT COUNT(*) FROM SaleOrder WHERE auctionID=?', (lamp_id,)) == 1
         racket_id = end_now('Tennis racket')

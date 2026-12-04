@@ -25,6 +25,7 @@
   $description = $auction['description'];
   // The seller may leave the item condition empty; it is stored as NULL then.
   $condition = trim((string)($auction['item_condition'] ?? ''));
+  $isOwnListing = !empty($_SESSION['userID']) && (int)$_SESSION['userID'] === (int)$auction['seller_id'];
   $current_price = $auction['current_cents'] / 100;
   $end_time = new DateTimeImmutable($auction['ends_at'], new DateTimeZone('UTC'));
   $status = $auction['status'];
@@ -61,9 +62,14 @@
 <div class="row"> <!-- Row #2 with auction description + bidding info -->
   <div class="col-sm-8"> <!-- Left col with item info -->
 
-    <?php if ($condition !== ''): ?>
-      <p><strong>Condition:</strong> <?= htmlspecialchars($condition, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></p>
-    <?php endif; ?>
+    <!-- Item details: the category links to Browse filtered to that category -->
+    <ul class="list-unstyled">
+      <li><strong>Category:</strong> <a href="browse.php?cat=<?= (int)$auction['category_id'] ?>"><?= htmlspecialchars($auction['category_name'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></a></li>
+      <li><strong>Seller:</strong> <?= htmlspecialchars($auction['seller_name'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?><?= $isOwnListing ? ' (you)' : '' ?></li>
+      <?php if ($condition !== ''): ?>
+        <li><strong>Condition:</strong> <?= htmlspecialchars($condition, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></li>
+      <?php endif; ?>
+    </ul>
 
     <div class="itemDescription">
     <?php echo nl2br(htmlspecialchars($description, ENT_QUOTES, 'UTF-8')); ?>

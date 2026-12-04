@@ -40,6 +40,8 @@ try {
         $service->placeBid($buyer['id'],$lamp,'15.00');
         $expired=$create($seller['id'],'Completed demo: reading chair','A completed example with a qualifying winning bid and a recorded order.','Home & Garden','30.00','35.00',1);
         $service->placeBid($buyer['id'],$expired,'35.00');
+        // The buyer also watches four finished auctions, so My Watchlist shows each outcome. This one they win.
+        $service->watch($buyer['id'],$expired);
         $unsold=$create($seller['id'],'Completed demo: antique print','A completed example that did not attract any bids.','Collectibles','40.00','50.00',1);
         $stmt=$db->prepare('UPDATE Auction SET startsAt=?,endsAt=? WHERE auctionID=?');
         foreach([$expired,$unsold] as $id) $stmt->execute([gmdate('Y-m-d H:i:s',time()-172800),gmdate('Y-m-d H:i:s',time()-60),$id]);
@@ -73,10 +75,15 @@ try {
         $service->placeBid($rival['id'],$organiser,'24.00');
         $player=$create($seller['id'],'Completed demo: record player','A completed example whose only bid stayed below the reserve price.','Electronics','45.00','60.00',1);
         $service->placeBid($buyer['id'],$player,'45.00');
+        // Watched by the buyer: the organiser sells to another buyer and the record player stays below its reserve.
+        $service->watch($buyer['id'],$organiser);
+        $service->watch($buyer['id'],$player);
         foreach([$organiser,$player] as $id) $stmt->execute([gmdate('Y-m-d H:i:s',time()-172800),gmdate('Y-m-d H:i:s',time()-60),$id]);
         $service->settleDue();
         foreach($service->orders($seller['id']) as $order) if($order['auction_id']===$organiser) $service->completeOrder($seller['id'],$order['order_id']);
         $stove=$create($both['id'],'Cancelled demo: camping stove','A cancelled example: the seller withdrew it before anyone bid.','Sports','16.00','20.00',3);
+        // The buyer watches it first, so the cancellation reaches them as a notification.
+        $service->watch($buyer['id'],$stove);
         $service->cancelAuction($both['id'],$stove);
         echo "Demo accounts created: seller@example.test, buyer@example.test, rival@example.test, both@example.test.\nDemo password: DemoPass!2026\n";
     }

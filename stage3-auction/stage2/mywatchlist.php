@@ -58,7 +58,9 @@ require __DIR__."/header.php";
                     new DateTimeImmutable(
                         $auction['ends_at'],
                         new DateTimeZone('UTC')
-                    )
+                    ),
+                    // A badge and a note once the auction is no longer running.
+                    watcher_outcome($auction)
                 );
                 ?>
             <?php endforeach; ?>

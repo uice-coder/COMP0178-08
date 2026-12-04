@@ -63,6 +63,32 @@ function seller_outcome($auction, $num_bids, $end_time) {
   return ['Ended', 'badge-secondary', ''];
 }
 
+// watcher_outcome:
+// What a buyer sees on My Watchlist once a watched auction is no longer running.
+// Returns [badge text, badge class, note] for print_listing_li, or null while the auction is running.
+// The reserve price itself is not shown: only the seller sees it.
+function watcher_outcome($auction) {
+  $price = '£' . number_format($auction['current_cents'] / 100, 2);
+
+  switch ($auction['outcome']) {
+    case 'running':
+      return null;
+    case 'won':
+      return ['Won', 'badge-success', 'You won it for ' . $price . '. It is under My Orders.'];
+    case 'sold':
+      return ['Sold', 'badge-secondary', 'Sold to another buyer for ' . $price . '.'];
+    case 'unsold':
+      if ($auction['bid_count'] == 0) {
+        return ['Not sold', 'badge-secondary', 'No bids.'];
+      }
+      return ['Not sold', 'badge-secondary', 'The reserve price was not met.'];
+    case 'cancelled':
+      return ['Cancelled', 'badge-secondary', 'The seller cancelled this auction.'];
+    default:
+      return ['Ended', 'badge-secondary', ''];
+  }
+}
+
 // print_listing_li:
 // This function prints an HTML <li> element containing an auction listing
 // $outcome is optional: [badge text, badge class, note], shown under the description.
@@ -99,9 +125,13 @@ function print_listing_li($item_id, $title, $desc, $price, $num_bids, $end_time,
     $time_remaining = display_time_remaining($time_to_end) . ' remaining';
   }
   
-  // Optional outcome line (used by the seller's own list)
+  // Optional outcome line (used by the seller's own list and the buyer's watchlist)
   $outcome_html = '';
   if (is_array($outcome)) {
+    // A cancelled auction keeps its end time, so say that it was cancelled, not how long remains.
+    if ($outcome[0] === 'Cancelled') {
+      $time_remaining = 'This auction was cancelled';
+    }
     $outcome_html = '<div class="mt-2"><span class="badge ' . htmlspecialchars($outcome[1], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '">'
       . htmlspecialchars($outcome[0], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</span> '
       . htmlspecialchars($outcome[2], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</div>';
