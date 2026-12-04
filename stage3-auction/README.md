@@ -66,9 +66,36 @@ What the demo data shows:
 - To settle auctions when nobody is visiting, run `php bin/close-auctions.php` on a schedule.
 - Emails are queued in the `email_outbox` table. Nothing is sent unless `MAIL_TRANSPORT=smtp` and the SMTP settings are in `.env`, and you run `php bin/send-emails.php --send`.
 
-## Front-end files
+## Libraries used
 
-`stage2/css/` and `stage2/js/` hold the Bootstrap 4.5 files and the custom stylesheet from the starter template. The login pop-up uses jQuery and Popper from the template's CDN links, so it needs an internet connection.
+The PHP code uses no packages (no Composer, no npm), and the Python test uses only the standard library. The pages use four front-end libraries, all taken from the coursework starter code.
+
+| Library | Version | How the pages load it |
+|---|---|---|
+| Bootstrap (CSS and JS bundle) | 4.5.1 | Local files `stage2/css/bootstrap.min.css` and `stage2/js/bootstrap.bundle.min.js` |
+| jQuery | 3.5.1 | CDN link in `stage2/footer.php` |
+| Popper | 1.16.0 | CDN link in `stage2/footer.php` |
+| Font Awesome | 4.7.0 | CDN link in `stage2/header.php` |
+
+jQuery, Popper and Font Awesome need no installation, only an internet connection when a page loads. `stage2/css/custom.css` is the site's own stylesheet, not a library.
+
+### Installing Bootstrap
+
+The coursework rules say library files must not be submitted, so the submission zip leaves out these four files:
+
+- `stage2/css/bootstrap.min.css` and `stage2/css/bootstrap.min.css.map`
+- `stage2/js/bootstrap.bundle.min.js` and `stage2/js/bootstrap.bundle.min.js.map`
+
+Without them the pages load without styling. Only the two `.min` files are needed; the `.map` files are for browser debugging. Put them back from either source:
+
+1. The coursework starter code (`auction.zip` on Moodle): copy `css/bootstrap.min.css` into `stage2/css/` and `js/bootstrap.bundle.min.js` into `stage2/js/`.
+2. The published Bootstrap 4.5.1 release. Run from this folder:
+
+```sh
+mkdir -p stage2/js
+curl -L -o stage2/css/bootstrap.min.css https://cdn.jsdelivr.net/npm/bootstrap@4.5.1/dist/css/bootstrap.min.css
+curl -L -o stage2/js/bootstrap.bundle.min.js https://cdn.jsdelivr.net/npm/bootstrap@4.5.1/dist/js/bootstrap.bundle.min.js
+```
 
 ## How the code relates to the lectures
 
