@@ -453,9 +453,15 @@ def run(url, database):
         assert 'Order not found.' in request(both, 'myorders.php', paid | {'csrf_token': both_token}, expected=422)
         assert scalar('SELECT status FROM SaleOrder WHERE auctionID=1') == 'awaiting_payment'
         done('order contact details stay private and only the seller may mark an order paid')
+        assert scalar('SELECT completedAt FROM SaleOrder WHERE auctionID=1') is None
         confirmed = request(seller, 'myorders.php', paid)
         assert 'Order marked as paid.' in confirmed and confirmed.count('Mark as paid') == 1 and '>Completed<' in confirmed
         assert scalar('SELECT status FROM SaleOrder WHERE auctionID=1') == 'completed'
+        # The payment time is stored and shown to both parties; the unpaid order has none.
+        paid_at = scalar('SELECT completedAt FROM SaleOrder WHERE auctionID=1')
+        assert re.fullmatch(r'\d{4}-\d\d-\d\d \d\d:\d\d:\d\d', paid_at) and scalar('SELECT completedAt FROM SaleOrder WHERE auctionID=6') is None
+        paid_text = 'Paid ' + time.strftime('%-d %b %H:%M', time.strptime(paid_at, '%Y-%m-%d %H:%M:%S'))
+        assert paid_text in confirmed and paid_text in request(buyer, 'myorders.php')
         assert scalar('SELECT status FROM SaleOrder WHERE auctionID=6') == 'awaiting_payment'
         assert 'already completed' in request(seller, 'myorders.php', paid, expected=422)
         assert '>Completed<' in request(buyer, 'myorders.php')

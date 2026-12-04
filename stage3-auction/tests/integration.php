@@ -43,6 +43,8 @@ function integrity_rejects(callable $operation, string $message): void {
     try { $operation(); }
     catch (PDOException $e) {
         if (str_starts_with((string)$e->getCode(), '23')) return;
+        // MySQL reports a failed CHECK constraint as error 3819 under the general SQLSTATE HY000.
+        if (($e->errorInfo[1] ?? null) === 3819) return;
         throw $e;
     }
     throw new RuntimeException($message);
@@ -82,7 +84,8 @@ run_test('registration persists a password hash and roles', function()use($pdo,$
         check($hash !== 'Test-Password-123!' && password_verify('Test-Password-123!',$hash),'Password must be hashed with password_hash');
     }
 });
-run_test('core tables and attributes match the final group ER model',function()use($pdo){
+run_test('core tables and attributes match the expected schema',function()use($pdo){
+    // The group ER model, plus what was added afterwards: SaleOrder.completedAt.
     $expected=[
         'User'=>['userID','email','firstName','lastName','passwordHash','createdAt'],
         'Buyer'=>['userID'], 'Seller'=>['userID'],
@@ -90,14 +93,14 @@ run_test('core tables and attributes match the final group ER model',function()u
         'Auction'=>['auctionID','sellerID','categoryID','title','description','itemCondition','startingPrice','reservePrice','bidIncrement','startsAt','endsAt','status'],
         'Bid'=>['bidID','auctionID','buyerID','amount','placedAt'],
         'WatchlistEntry'=>['buyerID','auctionID','watchedAt'],
-        'SaleOrder'=>['orderID','auctionID','winningBidID','status','createdAt'],
+        'SaleOrder'=>['orderID','auctionID','winningBidID','status','createdAt','completedAt'],
     ];
     foreach($expected as $table=>$columns) {
         $statement=$pdo->query('SELECT * FROM `'.$table.'` WHERE 1=0');
         $actual=[];
         for($i=0;$i<$statement->columnCount();$i++) $actual[]=$statement->getColumnMeta($i)['name'];
         sort($actual);sort($columns);
-        check($actual===$columns,'Attributes differ from final_ER_diagram.dbml for '.$table);
+        check($actual===$columns,'Attributes differ from the expected schema for '.$table);
     }
 });
 run_test('overlapping Buyer and Seller subtypes persist and enforce role foreign keys',function()use($pdo,$sellerId,$buyerId,$bothId){
@@ -451,9 +454,16 @@ run_test('orders show both parties and only the seller can complete an order, on
     rejects(fn()=>$service->completeOrder($bothId,$orderId),'Another seller completed the order');
     rejects(fn()=>$service->completeOrder($sellerId,$orderId+100000),'A missing order was completed');
     check($find($sellerId)[0]['order_status']==='awaiting_payment','A rejected request changed the order');
+    check($find($sellerId)[0]['completed_at']===null,'An unpaid order already had a payment time');
+    // The database itself refuses a completed order without a payment time, and a payment time on an unpaid order.
+    integrity_rejects(fn()=>$pdo->exec("UPDATE SaleOrder SET status='completed' WHERE orderID=".$orderId),'Completed order without a payment time accepted');
+    integrity_rejects(fn()=>$pdo->exec("UPDATE SaleOrder SET completedAt='2026-01-01 00:00:00' WHERE orderID=".$orderId),'Payment time on an unpaid order accepted');
     $service->completeOrder($sellerId,$orderId);
     check($find($buyerId)[0]['order_status']==='completed' && $find($sellerId)[0]['order_status']==='completed','Order was not completed for both parties');
+    $paidAt=$find($buyerId)[0]['completed_at'];
+    check(is_string($paidAt) && $paidAt>=$find($buyerId)[0]['created_at'] && $paidAt<=gmdate('Y-m-d H:i:s'),'Payment time was not recorded: '.json_encode($paidAt));
     rejects(fn()=>$service->completeOrder($sellerId,$orderId),'An order was completed twice');
+    check($find($sellerId)[0]['completed_at']===$paidAt,'A rejected second completion changed the payment time');
     $notices=array_filter($service->notifications($buyerId),fn($n)=>$n['kind']==='order_completed' && (int)$n['auction_id']===$id);
     check(count($notices)===1,'Buyer should receive exactly one completion notice, got '.count($notices));
     $emails=array_filter($service->emails($buyerId),fn($e)=>str_contains($e['body'],'confirmed your payment of £20.00 for '.$title));

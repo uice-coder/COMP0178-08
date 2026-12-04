@@ -122,7 +122,9 @@ require __DIR__ . '/header.php';
                 <td class="text-nowrap"><?= $soldAt->format('j M H:i') ?></td>
                 <td>
                   <?php if ($order['order_status'] === 'completed'): ?>
+                    <?php $paidAt = new DateTimeImmutable($order['completed_at'], new DateTimeZone('UTC')); ?>
                     <span class="badge badge-success">Completed</span>
+                    <small class="text-nowrap">Paid <?= $paidAt->format('j M H:i') ?></small>
                   <?php else: ?>
                     <span class="badge badge-warning">Awaiting payment</span>
                     <?php if ($order['role'] === 'sold'): ?>

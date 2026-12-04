@@ -449,7 +449,7 @@ final class AuctionService {
         // The winning bid links the order to its buyer; the auction links it to its seller.
         // Only the two people in a sale see each other's full name and email.
         $rows=$this->all('SELECT o.orderID AS order_id,o.auctionID AS auction_id,o.status AS order_status,o.createdAt AS created_at,
-                a.title,b.amount AS winning_cents,
+                o.completedAt AS completed_at,a.title,b.amount AS winning_cents,
                 a.sellerID AS seller_id,'.$this->personName('su').' AS seller_name,su.email AS seller_email,
                 b.buyerID AS buyer_id,'.$this->personName('bu').' AS buyer_name,bu.email AS buyer_email
             FROM SaleOrder o
@@ -463,13 +463,13 @@ final class AuctionService {
         foreach($rows as $r) {
             $bought=(int)$r['buyer_id']===$userId;
             $orders[]=['order_id'=>(int)$r['order_id'],'auction_id'=>(int)$r['auction_id'],'title'=>$r['title'],
-                'order_status'=>$r['order_status'],'created_at'=>$r['created_at'],
+                'order_status'=>$r['order_status'],'created_at'=>$r['created_at'],'completed_at'=>$r['completed_at'],
                 'winning_cents'=>self::storedCents($r['winning_cents']),'role'=>$bought?'bought':'sold',
                 'other_name'=>$bought?$r['seller_name']:$r['buyer_name'],'other_email'=>$bought?$r['seller_email']:$r['buyer_email']];
         }
         return $orders;
     }
-    /** The seller confirms that the buyer has paid: the order moves from awaiting_payment to completed, once. */
+    /** The seller confirms that the buyer has paid: the order moves from awaiting_payment to completed, once, and the time is recorded. */
     public function completeOrder(int $userId,int $orderId): void {
         $this->requireUser($userId,'seller');
         $this->transaction(function()use($userId,$orderId){
@@ -479,7 +479,8 @@ final class AuctionService {
             // Another seller's order gets the same answer as a missing one.
             if(!$o || (int)$o['seller_id']!==$userId) throw new DomainException('Order not found.');
             // The status test is part of the UPDATE, so two requests at once cannot both complete the order.
-            $completed=$this->run("UPDATE SaleOrder SET status='completed' WHERE orderID=? AND status='awaiting_payment'",[$orderId]);
+            $completed=$this->run("UPDATE SaleOrder SET status='completed',completedAt=? WHERE orderID=? AND status='awaiting_payment'",
+                [$this->now(),$orderId]);
             if($completed!==1) throw new DomainException('This order is already completed.');
             $paid=number_format(self::storedCents($o['winning_cents'])/100,2,'.','');
             $this->notify((int)$o['buyer_id'],(int)$o['auction_id'],'order_completed',

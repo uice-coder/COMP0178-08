@@ -67,8 +67,10 @@ CREATE TABLE SaleOrder (
  winningBidID INTEGER NOT NULL UNIQUE,
  status VARCHAR(30) NOT NULL DEFAULT 'awaiting_payment' CHECK (status IN ('awaiting_payment','completed')),
  createdAt TIMESTAMP NOT NULL,
+ completedAt TIMESTAMP NULL DEFAULT NULL,
  FOREIGN KEY (auctionID) REFERENCES Auction(auctionID),
- FOREIGN KEY (auctionID, winningBidID) REFERENCES Bid(auctionID, bidID)
+ FOREIGN KEY (auctionID, winningBidID) REFERENCES Bid(auctionID, bidID),
+ CHECK ((status = 'awaiting_payment' AND completedAt IS NULL) OR (status = 'completed' AND completedAt IS NOT NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 -- Application infrastructure extensions; not additional core ER entities.
 CREATE TABLE notifications (
