@@ -155,7 +155,7 @@ def run(url, database, photo_dir):
         assert not any(label in guest_fragment for label in ('Category:', 'Seller:', 'Condition:'))
         detail_page = request(guest, listing)
         sports_id = scalar("SELECT categoryID FROM Category WHERE name='Sports'")
-        assert f'<strong>Category:</strong> <a href="browse.php?cat={sports_id}">Sports</a>' in detail_page
+        assert f'<strong>Category:</strong> <a class="category-name" href="browse.php?cat={sports_id}">Sports</a>' in detail_page
         assert 'City bicycle' in request(guest, f'browse.php?cat={sports_id}')
         # The seller's name is followed by the average of their ratings; the demo starts with one rating of 4.
         seller_line = lambda page: re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', re.search(r'<strong>Seller:</strong>.*?</li>', page, re.S).group(0))).strip()
@@ -195,14 +195,14 @@ def run(url, database, photo_dir):
             start = page.index(title)
             return page[start:page.index('</li>', start)]
         running = request(guest, 'browse.php?order_by=date')
-        assert 'Category: Sports' in browse_row(running, 'City bicycle') and 'badge' not in browse_row(running, 'City bicycle')
+        assert 'Category: <span class="category-name">Sports</span>' in browse_row(running, 'City bicycle') and 'badge' not in browse_row(running, 'City bicycle')
         assert 'Completed demo' not in running and 'Cancelled demo' not in running
         assert '<option value="running" selected>' in running
         finished = request(guest, 'browse.php?show=finished')
         assert '<option value="finished" selected>' in finished and 'City bicycle' not in finished
         assert finished.count('<li class="list-group-item') == 5
         assert '<span class="badge badge-success">Sold</span> Sold for £35.00.' in browse_row(finished, 'Completed demo: chaise longue')
-        assert 'Category: Home &amp; Garden' in browse_row(finished, 'Completed demo: chaise longue')
+        assert 'Category: <span class="category-name">Home &amp; Garden</span>' in browse_row(finished, 'Completed demo: chaise longue')
         assert '<span class="badge badge-secondary">Not sold</span> No bids.' in browse_row(finished, 'Completed demo: wristwatch')
         assert '<span class="badge badge-secondary">Not sold</span> The reserve price was not met.' in browse_row(finished, 'Completed demo: wireless speaker')
         stove = browse_row(finished, 'Cancelled demo: camping stove')
@@ -355,7 +355,7 @@ def run(url, database, photo_dir):
         done('edit endpoint checks role, ownership, token, ID, field types, values and existing bids')
         edited = request(seller, 'edit_auction.php', edit)  # redirects to the listing
         assert '<h1>HTTP listing, corrected</h1>' in edited and 'A corrected description of the listing.' in edited
-        assert f'<a href="browse.php?cat={books_cat}">Books</a>' in edited and 'Condition:' not in edited
+        assert f'<a class="category-name" href="browse.php?cat={books_cat}">Books</a>' in edited and 'Condition:' not in edited
         saved = db.execute('SELECT title, itemCondition, categoryID, startingPrice, endsAt, status FROM Auction WHERE auctionID=?', (new_id,)).fetchone()
         assert tuple(saved) == ('HTTP listing, corrected', None, books_cat) + tuple(unchanged)[3:] + ('open',)
         assert 'HTTP listing, corrected' in request(guest, f'browse.php?cat={books_cat}')

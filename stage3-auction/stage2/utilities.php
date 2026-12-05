@@ -176,7 +176,7 @@ function print_listing_li($item_id, $title, $desc, $price, $num_bids, $end_time,
   // Optional category line (used by the Browse list)
   $category_html = '';
   if (is_string($category) && $category !== '') {
-    $category_html = '<div class="small text-muted mb-1">Category: ' . htmlspecialchars($category, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</div>';
+    $category_html = '<div class="small text-muted mb-1">Category: <span class="category-name">' . htmlspecialchars($category, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</span></div>';
   }
 
   // Optional buy-now line (running auctions that have a buy-now price)

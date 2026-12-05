@@ -78,7 +78,7 @@
 
     <!-- Item details: the category links to Browse filtered to that category -->
     <ul class="list-unstyled">
-      <li><strong>Category:</strong> <a href="browse.php?cat=<?= (int)$auction['category_id'] ?>"><?= htmlspecialchars($auction['category_name'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></a></li>
+      <li><strong>Category:</strong> <a class="category-name" href="browse.php?cat=<?= (int)$auction['category_id'] ?>"><?= htmlspecialchars($auction['category_name'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></a></li>
       <li>
         <strong>Seller:</strong> <?= htmlspecialchars($auction['seller_name'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?><?= $isOwnListing ? ' (you)' : '' ?>
         <!-- The average of the ratings buyers gave this seller after paid orders -->
