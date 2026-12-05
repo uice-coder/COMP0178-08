@@ -16,6 +16,7 @@ if (!isset($_SESSION['account_type']) || $_SESSION['account_type'] != 'seller') 
     exit;
 }
 require_once __DIR__ ."/db.php";
+require_once __DIR__ ."/../src/PhotoStore.php";
 
 $pdo=connect_db();
 
@@ -40,7 +41,8 @@ include_once("header.php");
       before they try to send it, but that kind of functionality should be
       extremely low-priority / only done after all database functions are
       complete. -->
-      <form method="post" action="create_auction_result.php">
+      <!-- A form that sends a file must use multipart/form-data. -->
+      <form method="post" action="create_auction_result.php" enctype="multipart/form-data">
         <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
         <div class="form-group row">
           <label for="auctionTitle" class="col-sm-2 col-form-label text-right">Title of auction</label>
@@ -60,6 +62,13 @@ include_once("header.php");
           <label for="auctionCondition" class="col-sm-2 col-form-label text-right">Item condition</label>
           <div class="col-sm-10">
             <input type="text" class="form-control" id="auctionCondition" name="auctionCondition" maxlength="100" placeholder="e.g. New, Used - Good">
+          </div>
+        </div>
+        <div class="form-group row">
+          <label for="auctionPhoto" class="col-sm-2 col-form-label text-right">Photo</label>
+          <div class="col-sm-10">
+            <input type="file" class="form-control-file" id="auctionPhoto" name="auctionPhoto" accept="image/jpeg,image/png,image/webp" aria-describedby="photoHelp">
+            <small id="photoHelp" class="form-text text-muted">Optional. One JPEG, PNG or WebP picture of the item, up to <?php echo PhotoStore::maxUploadText(); ?>.</small>
           </div>
         </div>
         <div class="form-group row">

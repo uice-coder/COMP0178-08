@@ -66,6 +66,16 @@
 <div class="row"> <!-- Row #2 with auction description + bidding info -->
   <div class="col-sm-8"> <!-- Left col with item info -->
 
+    <!-- The item's photo, or a note when the seller gave none -->
+    <?php if ($auction['photo_file'] !== null): ?>
+      <div class="listing-photo mb-3">
+        <img src="<?= htmlspecialchars(photo_url($auction['photo_file']), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>"
+             alt="Photo of <?= htmlspecialchars($title, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>">
+      </div>
+    <?php else: ?>
+      <div class="listing-photo listing-photo-empty mb-3">The seller has not added a photo.</div>
+    <?php endif; ?>
+
     <!-- Item details: the category links to Browse filtered to that category -->
     <ul class="list-unstyled">
       <li><strong>Category:</strong> <a href="browse.php?cat=<?= (int)$auction['category_id'] ?>"><?= htmlspecialchars($auction['category_name'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></a></li>

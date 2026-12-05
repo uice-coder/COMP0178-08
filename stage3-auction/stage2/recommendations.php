@@ -65,7 +65,8 @@ require_once __DIR__.'/header.php';
                     null,
                     null,
                     // Recommended auctions are running, so a buy-now price is shown when there is one.
-                    $auction['buy_now_cents'] !== null ? $auction['buy_now_cents'] / 100 : null
+                    $auction['buy_now_cents'] !== null ? $auction['buy_now_cents'] / 100 : null,
+                    $auction['photo_file']
                 );
                 ?>
             <?php endforeach; ?>

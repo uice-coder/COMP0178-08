@@ -87,7 +87,8 @@
         $end_date,
         $outcome,
         null,
-        $outcome[0]==="Running" ? $auction["buyNowPrice"] : null
+        $outcome[0]==="Running" ? $auction["buyNowPrice"] : null,
+        $auction["photoFile"]
       );
     } while($auction=$stmt->fetch(PDO::FETCH_ASSOC));
 

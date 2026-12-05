@@ -14,6 +14,12 @@ if($_SERVER["REQUEST_METHOD"]!=="POST"){
 }
 // This function takes the form data and adds the new auction to the database.
 
+// When the photo makes the request larger than the server accepts, PHP drops every form field.
+if(empty($_POST) && (int)($_SERVER["CONTENT_LENGTH"]??0)>0){
+    http_response_code(413);
+    exit("The upload is too large. Go back and choose a smaller photo.");
+}
+
 $submitted_token=$_POST["csrf_token"]?? null;
 $session_token=$_SESSION["csrf_token"]?? null;
 
@@ -22,6 +28,10 @@ if(!is_string($submitted_token) || !is_string($session_token) || strlen($session
     exit("Invalid CSRF token.");
 }
 require_once __DIR__ . "/db.php";
+require_once __DIR__ . "/../src/PhotoStore.php";
+
+$photos=new PhotoStore(photo_dir());
+$photoFile=null;
 
 try{
     $pdo=connect_db();
@@ -110,12 +120,20 @@ try{
     $endsAt=$end->format("Y-m-d H:i:s");
 
     $itemCondition=$itemCondition===""?null:$itemCondition;
+
+    // The photo is optional. It is checked and stored last, so a form with another mistake leaves no file behind.
+    try{
+        $photoFile=$photos->saveUpload($_FILES["auctionPhoto"]??null);
+    }catch(DomainException $e){
+        exit(htmlspecialchars($e->getMessage(), ENT_QUOTES, "UTF-8"));
+    }
+
     // All checks passed: insert the auction.
     $stmt=$pdo->prepare(
         "INSERT INTO Auction
         (sellerID,categoryID,title,description,itemCondition,
-        startingPrice,reservePrice, buyNowPrice, bidIncrement, startsAt, endsAt)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?)"
+        startingPrice,reservePrice, buyNowPrice, photoFile, bidIncrement, startsAt, endsAt)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)"
     );
 
     $stmt->execute([
@@ -127,6 +145,7 @@ try{
         $startingPrice, 
         $reservePrice, 
         $buyNowPrice,
+        $photoFile,
         $bidIncrement, 
         $startsAt, 
         $endsAt
@@ -135,9 +154,16 @@ try{
     $auctionID=$pdo->lastInsertId();
 
 }catch(PDOException $e){
+    // The auction was not saved, so its photo is not kept either.
+    $photos->delete($photoFile);
     error_log($e->getMessage());
     http_response_code(500);
     exit("Auction creation failed. Please try again.");
+}catch(RuntimeException $e){
+    // The photo folder is missing or cannot be written to.
+    error_log($e->getMessage());
+    http_response_code(500);
+    exit("The photo could not be stored. Go back and try again, or create the auction without a photo.");
 }
 include_once("header.php")?>
 

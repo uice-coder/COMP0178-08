@@ -1,2 +1,45 @@
 /* Any custom CSS you would like to specify for your site can go here. */
 
+
+/* Item photos. Each place has a box of a fixed shape, so that pictures of any shape line up. */
+
+/* The small photo at the start of a row in Browse, My listings, My Watchlist and Recommended. */
+.listing-thumb {
+  flex: 0 0 120px;
+  width: 120px;
+  height: 90px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-start;
+  overflow: hidden;
+  border-radius: .25rem;
+  background: #f1f3f5;
+  color: #5a6268;
+}
+.listing-thumb:hover { color: #5a6268; text-decoration: none; }
+.listing-thumb img { width: 100%; height: 100%; object-fit: cover; }
+
+/* The large photo on the listing page: shown whole, never cropped. */
+.listing-photo {
+  background: #f1f3f5;
+  border-radius: .25rem;
+  text-align: center;
+  color: #5a6268;
+}
+.listing-photo img { max-width: 100%; max-height: 28rem; border-radius: .25rem; }
+.listing-photo-empty { padding: 2rem 1rem; }
+
+/* The current photo on the edit form. */
+.photo-preview { max-width: 12rem; max-height: 9rem; border-radius: .25rem; }
+
+/* The title and description of a row may shrink, and break a long word, to make room for the photo. */
+.listing-text { min-width: 0; overflow-wrap: anywhere; }
+
+/* On a phone the photo is smaller, and the price block moves under the text instead of running off the page. */
+@media (max-width: 575.98px) {
+  .listing-thumb { flex-basis: 72px; width: 72px; height: 54px; }
+  .listing-row { flex-wrap: wrap; }
+  .listing-text { flex-basis: 0; margin-right: 0 !important; }
+  .listing-price { flex-basis: 100%; margin-top: .5rem; }
+}

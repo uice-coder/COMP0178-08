@@ -61,7 +61,7 @@ final class AuctionService {
     private function auctionColumns(string $alias='a'): string {
         return "$alias.auctionID AS id,$alias.sellerID AS seller_id,$alias.categoryID AS category_id,$alias.title,$alias.description,
             $alias.itemCondition AS item_condition,$alias.startingPrice AS starting_cents,$alias.reservePrice AS reserve_cents,
-            $alias.buyNowPrice AS buy_now_cents,
+            $alias.buyNowPrice AS buy_now_cents,$alias.photoFile AS photo_file,
             $alias.bidIncrement AS increment_cents,$alias.startsAt AS starts_at,$alias.endsAt AS ends_at,$alias.status";
     }
     public function user(int $id): ?array {
@@ -177,6 +177,12 @@ final class AuctionService {
         });
     }
     /** Checks the descriptive details of a listing and returns [title, description, condition or null, category ID]. */
+    // The optional photo arrives as the file name PhotoStore gave it; anything else is refused.
+    private function photoFile(mixed $name): ?string {
+        if($name===null || $name==='') return null;
+        if(!is_string($name) || !preg_match('/^[a-f0-9]{32}\.(jpg|png|webp)$/',$name)) throw new DomainException('Invalid photo file.');
+        return $name;
+    }
     private function listingDetails(array $input): array {
         $title=trim((string)($input['title']??'')); $description=trim((string)($input['description']??''));
         if(mb_strlen($title)<3 || mb_strlen($title)>200) throw new DomainException('Title must contain 3–200 characters.');
@@ -202,11 +208,12 @@ final class AuctionService {
         $start=empty($input['starts_at'])?$this->now():$this->date((string)$input['starts_at']);
         $end=$this->date((string)($input['ends_at']??''));
         if($end<=$this->now() || $end<=$start) throw new DomainException('End time must be in the future and after the start.');
+        $photo=$this->photoFile($input['photo_file']??null);
         $this->run('INSERT INTO Auction(sellerID,categoryID,title,description,itemCondition,
-                startingPrice,reservePrice,buyNowPrice,bidIncrement,startsAt,endsAt,status)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                startingPrice,reservePrice,buyNowPrice,photoFile,bidIncrement,startsAt,endsAt,status)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
             [$userId,$category,$title,$description,$condition,self::decimal($starting),$reserve===null?null:self::decimal($reserve),
-             $buyNow===null?null:self::decimal($buyNow),self::decimal($increment),$start,$end,'open']);
+             $buyNow===null?null:self::decimal($buyNow),$photo,self::decimal($increment),$start,$end,'open']);
         return (int)$this->db->lastInsertId();
     }
     private function lockedAuction(int $id): array {
@@ -278,21 +285,27 @@ final class AuctionService {
         });
     }
     /** The seller corrects the title, description, condition or category. Allowed under the same rule as cancelling: open, not ended, no bids yet. */
-    public function updateAuction(int $userId,int $auctionId,array $input): void {
+    // The photo changes only when $input has the key photo_file: a file name replaces it and null removes it.
+    // Returns the file name of a photo that is no longer used, so that the caller can delete the file.
+    public function updateAuction(int $userId,int $auctionId,array $input): ?string {
         $this->requireUser($userId,'seller');
         [$title,$description,$condition,$category]=$this->listingDetails($input);
-        $this->transaction(function()use($userId,$auctionId,$title,$description,$condition,$category){
+        $photoGiven=array_key_exists('photo_file',$input);
+        $newPhoto=$photoGiven?$this->photoFile($input['photo_file']):null;
+        return $this->transaction(function()use($userId,$auctionId,$title,$description,$condition,$category,$photoGiven,$newPhoto){
             $a=$this->lockedAuction($auctionId);
             if((int)$a['seller_id']!==$userId) throw new DomainException('Only the seller can edit this auction.');
             $editable=$a['status']==='open' && $a['ends_at']>$this->now() && !$this->topBid($auctionId);
             if(!$editable) throw new DomainException('Only an unbid, unexpired open auction can be edited.');
+            $photo=$photoGiven?$newPhoto:$a['photo_file'];
             // Saving the form without a change writes nothing and notifies nobody.
             $unchanged=$title===$a['title'] && $description===$a['description']
-                && $condition===$a['item_condition'] && $category===(int)$a['category_id'];
-            if($unchanged) return;
-            $this->run('UPDATE Auction SET title=?,description=?,itemCondition=?,categoryID=? WHERE auctionID=?',
-                [$title,$description,$condition,$category,$auctionId]);
+                && $condition===$a['item_condition'] && $category===(int)$a['category_id'] && $photo===$a['photo_file'];
+            if($unchanged) return null;
+            $this->run('UPDATE Auction SET title=?,description=?,itemCondition=?,categoryID=?,photoFile=? WHERE auctionID=?',
+                [$title,$description,$condition,$category,$photo,$auctionId]);
             foreach($this->watcherIds($auctionId) as $uid) $this->notify($uid,$auctionId,'updated',$title.' was updated by its seller.');
+            return $photo===$a['photo_file']?null:$a['photo_file'];
         });
     }
     public function cancelAuction(int $userId,int $auctionId): void {

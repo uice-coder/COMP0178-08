@@ -31,6 +31,8 @@ CREATE TABLE Auction (
  startingPrice DECIMAL(10,2) NOT NULL CHECK (startingPrice > 0),
  reservePrice DECIMAL(10,2),
  buyNowPrice DECIMAL(10,2),
+ -- Added after the ER model: the file name of the item's photo. The file itself is kept in storage/photos.
+ photoFile VARCHAR(100) UNIQUE,
  bidIncrement DECIMAL(10,2) NOT NULL CHECK (bidIncrement > 0),
  startsAt TIMESTAMP NOT NULL,
  endsAt TIMESTAMP NOT NULL,

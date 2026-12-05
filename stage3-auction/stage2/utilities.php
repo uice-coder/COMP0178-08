@@ -111,12 +111,20 @@ function rating_stars($stars) {
     . '<span class="sr-only">' . $stars . ' out of 5 stars</span>';
 }
 
+// photo_url:
+// The address of a stored item photo. $photo_file is the file name kept in Auction.photoFile.
+function photo_url($photo_file)
+{
+  return 'photo.php?f=' . rawurlencode($photo_file);
+}
+
 // print_listing_li:
 // This function prints an HTML <li> element containing an auction listing
 // $outcome is optional: [badge text, badge class, note], shown under the description.
 // $category is optional: the category name, shown under the title.
 // $buy_now is optional: the buy-now price of a running auction in pounds, shown under the time remaining.
-function print_listing_li($item_id, $title, $desc, $price, $num_bids, $end_time, $outcome = null, $category = null, $buy_now = null)
+// $photo is optional: the file name of the item's photo, shown small at the start of the row.
+function print_listing_li($item_id, $title, $desc, $price, $num_bids, $end_time, $outcome = null, $category = null, $buy_now = null, $photo = null)
 {
   // Escape user content at output, after truncating complete UTF-8 characters.
   $safe_id = (int) $item_id;
@@ -177,11 +185,21 @@ function print_listing_li($item_id, $title, $desc, $price, $num_bids, $end_time,
     $buy_now_html = '<br/><span class="small text-success">Buy now £' . number_format((float) $buy_now, 2) . '</span>';
   }
 
+  // A small photo at the start of the row, or a grey box when the seller gave none. The title next to it
+  // is the link that is read out and reached with the keyboard, so this one is kept out of both.
+  if (is_string($photo) && $photo !== '') {
+    $thumb_html = '<img src="' . htmlspecialchars(photo_url($photo), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '" alt="" loading="lazy">';
+  }
+  else {
+    $thumb_html = '<span class="small">No photo</span>';
+  }
+
   // Print HTML
   echo('
-    <li class="list-group-item d-flex justify-content-between">
-    <div class="p-2 mr-5"><h5><a href="listing.php?item_id=' . $safe_id . '">' . $safe_title . '</a></h5>' . $category_html . $safe_description . $outcome_html . '</div>
-    <div class="text-center text-nowrap"><span style="font-size: 1.5em">£' . number_format($price, 2) . '</span><br/>' . $num_bids . $bid . '<br/>' . $time_remaining . $buy_now_html . '</div>
+    <li class="list-group-item d-flex justify-content-between listing-row">
+    <a class="listing-thumb mr-3" href="listing.php?item_id=' . $safe_id . '" tabindex="-1" aria-hidden="true">' . $thumb_html . '</a>
+    <div class="p-2 mr-5 flex-grow-1 listing-text"><h5><a href="listing.php?item_id=' . $safe_id . '">' . $safe_title . '</a></h5>' . $category_html . $safe_description . $outcome_html . '</div>
+    <div class="text-center text-nowrap listing-price"><span style="font-size: 1.5em">£' . number_format($price, 2) . '</span><br/>' . $num_bids . $bid . '<br/>' . $time_remaining . $buy_now_html . '</div>
   </li>'
   );
 }

@@ -11,15 +11,16 @@ This folder holds the complete auction website. It builds on the group's Stage 2
 | Path | Contents |
 |---|---|
 | `stage2/` | The website pages. Serve only this folder. |
-| `src/` | `AuctionService.php` (database logic) and `Mailer.php` (email queue and SMTP). |
+| `src/` | `AuctionService.php` (database logic), `PhotoStore.php` (item photos) and `Mailer.php` (email queue and SMTP). |
 | `sql/` | Matching MySQL and SQLite schemas. |
 | `bin/` | `setup.php`, `close-auctions.php`, `send-emails.php`. |
 | `tests/` | Integration, email-queue and website tests. |
-| `storage/` | The local SQLite database file. Git ignores it. |
+| `demo-photos/` | The pictures of the demo items. Setup stores a copy of each one. |
+| `storage/` | The local SQLite database file and, in `storage/photos/`, the item photos. Git ignores both. |
 
 ## Run the demo locally
 
-Requirements: PHP 8.x with PDO, the driver for the chosen database (`pdo_sqlite` or `pdo_mysql`) and `mbstring`.
+Requirements: PHP 8.x with PDO, the driver for the chosen database (`pdo_sqlite` or `pdo_mysql`) and `mbstring`. The `gd` and `exif` extensions are optional; see "Item photos" below.
 
 Run these from this folder:
 
@@ -30,7 +31,7 @@ php -S 127.0.0.1:8080 -t stage2
 
 Then open `http://127.0.0.1:8080`.
 
-With no `.env` file the site uses SQLite and creates `storage/auction.sqlite`. That file is not in the repository, so everyone runs the setup command once after cloning. Setup only works on an empty database: it refuses to run if the tables already exist. To start again, delete `storage/auction.sqlite` and run it again.
+With no `.env` file the site uses SQLite and creates `storage/auction.sqlite`. That file is not in the repository, so everyone runs the setup command once after cloning. Setup only works on an empty database: it refuses to run if the tables already exist. To start again, delete `storage/auction.sqlite` and the `storage/photos` folder, and run it again.
 
 ### Using MySQL or MariaDB
 
@@ -40,9 +41,20 @@ With no `.env` file the site uses SQLite and creates `storage/auction.sqlite`. T
 
 If the group already has a database, compare it with `sql/schema.mysql.sql` first, especially `Bid`, `SaleOrder`, `Rating`, `notifications` and `email_outbox`. Do not submit the local `.env` file.
 
-### Updating a database made before 4 December 2026
+### Item photos
 
-Three things were added to the schema on that day. A database created by an earlier version of `bin/setup.php` lacks them, and the listing pages, Browse and My Orders will not load until it has all three.
+A seller can add one photo to an auction, on the create form or later on the edit page.
+
+- **Where they are kept:** the files go into `storage/photos/`, outside the web folder, and `stage2/photo.php` sends them to the browser. The database stores only the file name, in `Auction.photoFile`. To keep them somewhere else, set `PHOTO_DIR` in `.env` to a full folder path.
+- **Write access:** the web server must be able to create `storage/photos/` and write to it. The built-in PHP server runs as you, so it needs nothing. If an upload under Apache fails with "The photo could not be stored", give the web server's user write access to `storage/`.
+- **What is accepted:** one JPEG, PNG or WebP picture of at most 5 MB and 20 megapixels. PHP's own `upload_max_filesize` applies too and is 2 MB by default; the create form shows the limit in force. The file is checked by reading it, not by its name, and it is stored under a new random name.
+- **With `gd` and `exif`:** the picture is turned upright, fitted inside 1200 × 1200 pixels and saved again as a JPEG, which removes its metadata (camera, date and location).
+- **Without them:** the picture is stored as it arrived. Everything else works the same. To switch `gd` on, remove the semicolon in front of `extension=gd` in `php.ini` and restart the web server.
+- **Demo photos:** `php bin/setup.php --demo` stores a copy of each picture in `demo-photos/` for its demo auction. A picture that is missing or cannot be stored is left out, and setup carries on.
+
+### Updating a database made before 5 December 2026
+
+Four things were added to the schema on 4 and 5 December 2026. A database created by an earlier version of `bin/setup.php` lacks them, and the listing pages, Browse and My Orders will not load until it has all four.
 
 For the SQLite demo, delete `storage/auction.sqlite` and run `php bin/setup.php --demo` again. For MySQL or MariaDB, the statements below add what is missing and keep the data.
 
@@ -73,6 +85,12 @@ ALTER TABLE Auction ADD COLUMN buyNowPrice DECIMAL(10,2) NULL AFTER reservePrice
 ALTER TABLE Auction ADD CHECK (buyNowPrice IS NULL OR (buyNowPrice > startingPrice AND (reservePrice IS NULL OR buyNowPrice >= reservePrice)));
 ```
 
+4. `Auction` gained an optional `photoFile` column, the file name of the item's photo. No two auctions may share a file. The auctions already in the database keep working without a photo.
+
+```sql
+ALTER TABLE Auction ADD COLUMN photoFile VARCHAR(100) NULL UNIQUE AFTER buyNowPrice;
+```
+
 ### Running under XAMPP or MAMP
 
 1. Copy this whole `stage3-auction` folder into the server's `htdocs` folder.
@@ -92,23 +110,24 @@ The four demo accounts share the password `DemoPass!2026`.
 | `rival@example.test` | Buyer |
 | `both@example.test` | Buyer and seller |
 
-The demo creates 18 auctions across the five categories: 13 running, 2 sold, 2 not sold and 1 cancelled, with 14 bids, 9 watchlist entries, 2 orders and 1 seller rating.
+The demo creates 18 auctions across the five categories: 13 running, 2 sold, 2 not sold and 1 cancelled, with 14 bids, 9 watchlist entries, 2 orders and 1 seller rating. Seventeen of them have a photo.
 
 What the demo data shows:
 
 - **Browse:** the 13 running auctions fill two pages (ten per page), and every category has at least two of them, so search, the category filter, sorting and the page links all have something to show. Each row names its category. Choosing **Finished auctions** in the search bar lists the five ended auctions instead, each with a badge and a note saying how it ended: Sold (with the price), Not sold or Cancelled.
+- **Item photos:** Browse, My Listings, My Watchlist and Recommended show a small photo at the start of each row, and the listing page shows the whole photo above the details. **Cancelled demo: camping stove** has none on purpose: its row shows a grey "No photo" box and its page says the seller has not added one. To try an upload: `seller@example.test` clicks **Create auction**, fills in the form and chooses a picture. To replace or remove a photo: the seller opens **Laptop in original box**, clicks **Edit listing**, and either chooses a new file or ticks **Remove the current photo**. Like the rest of the listing, the photo can be changed until the first bid.
 - **Item details:** each listing page shows the category, the seller's name with the average of their ratings, and the condition the seller entered, above the description. The category is a link to **Browse** filtered to that category. A seller looking at their own listing sees "(you)" after their name. The demo uses the conditions New, Used — like new, Used — good and Used — fair. A listing created without a condition shows no condition line.
 - **Bidding:** `buyer@example.test` and `rival@example.test` can view **City bicycle** in two separate sessions. The highest bid starts at £51 and the lowest next bid is £52. **Mechanical keyboard** has a longer bid history: four bids alternating between the two buyers.
-- **Buy now:** a seller can give an auction an optional buy-now price on the create form. It must be higher than the starting price and at least the reserve price. While the auction runs, its listing page shows a **Buy now for £…** button to buyers, and Browse, My Watchlist, Recommended and My Listings show the price on the row. Clicking the button ends the auction at once: the purchase is stored as the winning bid, the auction is marked sold, the order appears under **My Orders**, and the buyer, the seller, the other bidders and the watchers are notified. Ordinary bids must stay below the buy-now price; when the next bid would reach it, the bid form goes away and only Buy now is left. In the demo, **Tennis racket** (£30.00, with one bid of £18.00), **Trail running shoes, size 9** (£38.00) and **Garden hand tool set** (£45.00) have a buy-now price. To try it: `buyer@example.test` opens **Garden hand tool set** and clicks **Buy now for £45.00**.
+- **Buy now:** a seller can give an auction an optional buy-now price on the create form. It must be higher than the starting price and at least the reserve price. While the auction runs, its listing page shows a **Buy now for £…** button to buyers, and Browse, My Watchlist, Recommended and My Listings show the price on the row. Clicking the button ends the auction at once: the purchase is stored as the winning bid, the auction is marked sold, the order appears under **My Orders**, and the buyer, the seller, the other bidders and the watchers are notified. Ordinary bids must stay below the buy-now price; when the next bid would reach it, the bid form goes away and only Buy now is left. In the demo, **Tennis racket** (£30.00, with one bid of £18.00), **Running trainers, size 9** (£38.00) and **Garden tool set** (£45.00) have a buy-now price. To try it: `buyer@example.test` opens **Garden tool set** and clicks **Buy now for £45.00**.
 - **Seller view:** `seller@example.test` sees the highest bid and bid count under **My Listings**, and one outcome line per auction: Running (with whether the reserve is met), Sold (the buyer, the price and whether it is paid), Not sold (no bids, or the highest bid was below the reserve) or Cancelled.
-- **Editing a listing:** until a listing receives its first bid, its seller can open it and click **Edit listing** to correct the title, details, condition or category. The prices and the end time cannot be changed, and buyers watching the listing get a notification. **Science fiction paperbacks** and **Garden hand tool set** have no bids, so `seller@example.test` can try it on them.
-- **Buyer view:** **My Bids** has one row per auction the buyer has bid on, with their highest bid, the current highest bid and a status: Winning, Outbid, Won, Lost or Not sold. `buyer@example.test` starts with **Oak desk lamp** Winning, **City bicycle** and **Mechanical keyboard** Outbid (each with the lowest bid that would take the lead), **Completed demo: reading chair** Won and **Completed demo: record player** Not sold. `both@example.test` has the Lost example, **Completed demo: desk organiser**.
-- **Outcomes:** **Completed demo: reading chair** shows a sale and its order. **Completed demo: desk organiser** shows a sale with two bidders that has been paid. **Completed demo: antique print** ended with no bids, and **Completed demo: record player** ended with a bid below its reserve. **Cancelled demo: camping stove** was withdrawn by `both@example.test` before anyone bid.
-- **Orders:** **My Orders** lists what an account bought and what it sold, with the other person's name and email, the price and the status. Only the buyer and the seller of a sale see each other's email. The reading chair order starts as Awaiting payment. `seller@example.test` clicks **Mark as paid** when the money has arrived: the order becomes Completed, both sides see the time it was paid, and `buyer@example.test` gets a notification. The desk organiser order, between `seller@example.test` and `rival@example.test`, is already Completed and shows its payment time.
-- **Seller ratings:** once an order is Completed, its buyer can rate the seller from 1 to 5 stars on **My Orders**, once, with an optional comment. Both people in the sale see the rating on the order, and the seller gets a notification. Every listing page shows the seller's average and the number of ratings next to their name. `rival@example.test` has given `seller@example.test` 4 stars for the desk organiser, so the seller's listings start at "★ 4.0 out of 5 (1 rating)"; `both@example.test` has no ratings yet. To see the average change: `seller@example.test` marks the reading chair as paid, then `buyer@example.test` rates it.
-- **Watchlist:** `buyer@example.test` watches **City bicycle** and **Compact film camera**, `rival@example.test` watches **Mechanical keyboard** and **Jazz vinyl collection**, and `both@example.test` watches **Compact film camera**. The listing page has an add/remove watchlist button. **My Watchlist** lists running auctions first, the soonest to end at the top, the same order as My Bids.
-- **Watchlist outcomes:** `buyer@example.test` also watches four finished auctions, and **My Watchlist** shows what happened to each: **Completed demo: reading chair** Won, **Completed demo: desk organiser** Sold (to another buyer, with the price), **Completed demo: record player** Not sold (the reserve price was not met) and **Cancelled demo: camping stove** Cancelled. The reserve amount is not shown to buyers. The buyer's **Notifications** page has the matching messages for the desk organiser and the camping stove, because watchers are told when a watched auction sells or is cancelled.
-- **Recommendations:** each buyer's **Recommended** page lists auctions that similar buyers are bidding on. A buyer is similar if they bid in the same category (1 point per shared category) or on the same auction (2 more points). `buyer@example.test` is recommended **Noise-cancelling headphones** and **Compact film camera** first, because the rival bid on them and shares two auctions with the buyer. **Tennis racket** comes last: it is in the demo to show a category-only match.
+- **Editing a listing:** until a listing receives its first bid, its seller can open it and click **Edit listing** to correct the title, details, condition, category or photo. The prices and the end time cannot be changed, and buyers watching the listing get a notification. **Laptop in original box** and **Garden tool set** have no bids, so `seller@example.test` can try it on them.
+- **Buyer view:** **My Bids** has one row per auction the buyer has bid on, with their highest bid, the current highest bid and a status: Winning, Outbid, Won, Lost or Not sold. `buyer@example.test` starts with **Brass table lamp** Winning, **City bicycle** and **Mechanical keyboard** Outbid (each with the lowest bid that would take the lead), **Completed demo: chaise longue** Won and **Completed demo: wireless speaker** Not sold. `both@example.test` has the Lost example, **Completed demo: silver ring**.
+- **Outcomes:** **Completed demo: chaise longue** shows a sale and its order. **Completed demo: silver ring** shows a sale with two bidders that has been paid. **Completed demo: wristwatch** ended with no bids, and **Completed demo: wireless speaker** ended with a bid below its reserve. **Cancelled demo: camping stove** was withdrawn by `both@example.test` before anyone bid.
+- **Orders:** **My Orders** lists what an account bought and what it sold, with the other person's name and email, the price and the status. Only the buyer and the seller of a sale see each other's email. The chaise longue order starts as Awaiting payment. `seller@example.test` clicks **Mark as paid** when the money has arrived: the order becomes Completed, both sides see the time it was paid, and `buyer@example.test` gets a notification. The silver ring order, between `seller@example.test` and `rival@example.test`, is already Completed and shows its payment time.
+- **Seller ratings:** once an order is Completed, its buyer can rate the seller from 1 to 5 stars on **My Orders**, once, with an optional comment. Both people in the sale see the rating on the order, and the seller gets a notification. Every listing page shows the seller's average and the number of ratings next to their name. `rival@example.test` has given `seller@example.test` 4 stars for the silver ring, so the seller's listings start at "★ 4.0 out of 5 (1 rating)"; `both@example.test` has no ratings yet. To see the average change: `seller@example.test` marks the chaise longue as paid, then `buyer@example.test` rates it.
+- **Watchlist:** `buyer@example.test` watches **City bicycle** and **Compact zoom camera**, `rival@example.test` watches **Mechanical keyboard** and **Ukulele with padded bag**, and `both@example.test` watches **Compact zoom camera**. The listing page has an add/remove watchlist button. **My Watchlist** lists running auctions first, the soonest to end at the top, the same order as My Bids.
+- **Watchlist outcomes:** `buyer@example.test` also watches four finished auctions, and **My Watchlist** shows what happened to each: **Completed demo: chaise longue** Won, **Completed demo: silver ring** Sold (to another buyer, with the price), **Completed demo: wireless speaker** Not sold (the reserve price was not met) and **Cancelled demo: camping stove** Cancelled. The reserve amount is not shown to buyers. The buyer's **Notifications** page has the matching messages for the silver ring and the camping stove, because watchers are told when a watched auction sells or is cancelled.
+- **Recommendations:** each buyer's **Recommended** page lists auctions that similar buyers are bidding on. A buyer is similar if they bid in the same category (1 point per shared category) or on the same auction (2 more points). `buyer@example.test` is recommended **Wireless earbuds** and **Compact zoom camera** first, because the rival bid on them and shares two auctions with the buyer. **Tennis racket** comes last: it is in the demo to show a category-only match.
 - **Notifications:** each account sees only its own notifications. The navigation bar shows the number of unread ones next to **Notifications** on every page, and the number goes away when the user clicks **Mark all as read**. `buyer@example.test` starts with 8 unread.
 
 ## Closing auctions and sending email
@@ -154,7 +173,7 @@ curl -L -o stage2/js/bootstrap.bundle.min.js https://cdn.jsdelivr.net/npm/bootst
 |---|---|
 | 1b SQL, pp. 40–46 and 58–60 | Browse and the seller list use `LEFT JOIN` with `GROUP BY`, `MAX` and `COUNT` to get each auction's current price and bid count, including auctions with no bids. My Bids groups one buyer's bids by auction with `GROUP BY` and `COUNT`, then uses `LEFT JOIN` to the order to find the winner of a sold auction. The seller list uses the same `LEFT JOIN` to the order and its winning bid; those columns are `NULL` for an auction that has not sold. A seller's rating is `COUNT` and `AVG` over the ratings joined to their orders and auctions. |
 | 1b SQL, p. 73, and the InnoDB section of Lab 3 | On MySQL, bidding, buy-now purchases and settlement use transactions and row locks, so reading the highest bid and writing a new one happen one at a time per auction. Two buyers who click Buy now at the same moment are handled one after the other: the first gets the item and the second is told the auction has ended. |
-| 2 Database Design | Buyers and auctions are linked through `Bid`. An order points to the winning bid; foreign keys and unique constraints ensure the winning bid belongs to that auction and each auction has at most one order. My Orders finds the buyer through the winning bid and the seller through the auction, so the order stores neither of them a second time. An order also stores the time it was paid, and a `CHECK` constraint keeps that time empty until the order is completed and filled in afterwards. A rating uses its order's ID as its own primary key, so an order has at most one rating, and it stores neither the buyer nor the seller because the order already leads to both. A buy-now purchase is stored as a bid at the buy-now price, so its order points to a winning bid like every other order and needs no columns of its own. |
+| 2 Database Design | Buyers and auctions are linked through `Bid`. An order points to the winning bid; foreign keys and unique constraints ensure the winning bid belongs to that auction and each auction has at most one order. My Orders finds the buyer through the winning bid and the seller through the auction, so the order stores neither of them a second time. An order also stores the time it was paid, and a `CHECK` constraint keeps that time empty until the order is completed and filled in afterwards. A rating uses its order's ID as its own primary key, so an order has at most one rating, and it stores neither the buyer nor the seller because the order already leads to both. A buy-now purchase is stored as a bid at the buy-now price, so its order points to a winning bid like every other order and needs no columns of its own. An auction stores only the file name of its photo, and a unique constraint keeps two auctions from pointing at the same file. |
 | Lab 4, pp. 13–15 | All pages use the shared `db.php` connection and handle forms in PHP. Every query uses PDO bound parameters. |
 
 ## Tests
@@ -165,20 +184,20 @@ php tests/mail_worker.php
 python3 tests/http_stage2.py
 ```
 
-Last verified on 4 December 2026 with PHP 8.5.11:
+Last verified on 5 December 2026 with PHP 8.5.11:
 
 | Suite | Result |
 |---|---|
-| Integration, SQLite | 39 of 39 pass |
-| Integration, MySQL 26.7.0 | 44 of 44 pass (adds five tests for simultaneous bids, buy-now purchases and settlement) |
+| Integration, SQLite | 41 of 41 pass |
+| Integration, MySQL 26.7.0 | 46 of 46 pass (adds five tests for simultaneous bids, buy-now purchases and settlement) |
 | Email queue (`mail_worker.php`) | 9 of 9 pass, using a simulated sender |
-| Website (`http_stage2.py`) | 39 of 39 scenario groups pass |
+| Website (`http_stage2.py`) | 43 of 43 scenario groups pass, also with `gd` or `exif` switched off |
 | Apache 2.4.67 (PHP through PHP-FPM) with MySQL, folder placed under the web root | Every page loads for a guest and the four demo accounts; everything outside `stage2/` returns 403 |
-| Real browser | The login pop-up opens, a bid placed in a second session appears on the listing page without a reload, a new bid changes the My Bids status from Outbid to Winning, the seller's Mark as paid button changes an order to Completed and shows the payment time, a buyer's rating of that order appears for both sides and changes the seller's average on the listing page, a click on Buy now sells the item at once and puts the order under My Orders, My Listings shows an outcome line for every auction, My Watchlist shows one for every finished auction, the navigation bar shows the unread notification count, a seller's edit of an unbid listing is saved, and Browse lists finished auctions with their outcome |
+| Real browser | The login pop-up opens, a bid placed in a second session appears on the listing page without a reload, a new bid changes the My Bids status from Outbid to Winning, the seller's Mark as paid button changes an order to Completed and shows the payment time, a buyer's rating of that order appears for both sides and changes the seller's average on the listing page, a click on Buy now sells the item at once and puts the order under My Orders, My Listings shows an outcome line for every auction, My Watchlist shows one for every finished auction, the navigation bar shows the unread notification count, a seller's edit of an unbid listing is saved, Browse lists finished auctions with their outcome, and the demo photos show in the lists and on the listing pages, where a seller's uploaded photo appears and can be replaced or removed |
 
 Not verified: MariaDB (the XAMPP default), XAMPP's and MAMP's own Apache and PHP builds, and delivery of real email.
 
-The website test starts its own PHP server on a local port with a temporary SQLite file. It covers valid bids, rejected amounts and invalid input, guests, missing form tokens, late bids, live updates read from a second session, the My Bids status before and after an auction closes, the outcome notifications for buyer and seller, the unread notification count in the navigation bar, editing a listing before its first bid, the category on Browse rows and the Browse list of finished auctions, the seller marking an order as paid and the payment time shown to both sides, the buyer rating the seller of a paid order (once, and not before payment) and the average on the listing page, the buy-now price on the create form and the lists, a buy-now purchase that sells the item at once and refuses a later buyer or bid, the outcome shown on the seller list (including an auction that ends below its reserve), the outcome shown on My Watchlist for won, sold, unsold and cancelled auctions, and Browse, My Watchlist and Recommended closing an auction that is past its end time. If `php` is not on the command path, set `PHP_BIN` to the PHP binary (for example MAMP's) before running it.
+The website test starts its own PHP server on a local port with a temporary SQLite file. It covers valid bids, rejected amounts and invalid input, guests, missing form tokens, late bids, live updates read from a second session, the My Bids status before and after an auction closes, the outcome notifications for buyer and seller, the unread notification count in the navigation bar, editing a listing before its first bid, the category on Browse rows and the Browse list of finished auctions, the seller marking an order as paid and the payment time shown to both sides, the buyer rating the seller of a paid order (once, and not before payment) and the average on the listing page, the buy-now price on the create form and the lists, item photos (shown in the lists and on listing pages, uploaded with a new auction, replaced and removed on the edit page, and refused when the file is not a picture or is too large), a buy-now purchase that sells the item at once and refuses a later buyer or bid, the outcome shown on the seller list (including an auction that ends below its reserve), the outcome shown on My Watchlist for won, sold, unsold and cancelled auctions, and Browse, My Watchlist and Recommended closing an auction that is past its end time. If `php` is not on the command path, set `PHP_BIN` to the PHP binary (for example MAMP's) before running it.
 
 The MySQL integration run empties every table in its database, so it refuses any database name other than `auction_eight_test`:
 

@@ -2,6 +2,7 @@
 /** AI-assisted integration tests. Run only against a disposable database. */
 declare(strict_types=1);
 require_once __DIR__ . '/../src/AuctionService.php';
+require_once __DIR__ . '/../src/PhotoStore.php';
 
 $dsn = getenv('TEST_DSN') ?: 'sqlite::memory:';
 if (str_starts_with($dsn, 'mysql:') && !preg_match('/(?:^|;)dbname=auction_eight_test(?:;|$)/', $dsn)) {
@@ -62,6 +63,12 @@ function auction_data(int $category, array $overrides=[]): array {
         'starts_at'=>gmdate('Y-m-d H:i:s', time()-60), 'ends_at'=>gmdate('Y-m-d H:i:s',time()+3600),
     ], $overrides);
 }
+// A valid one-colour PNG file of the given size, built without the GD extension.
+function png_bytes(int $width, int $height): string {
+    $chunk=fn(string $type,string $data)=>pack('N',strlen($data)).$type.$data.pack('N',crc32($type.$data));
+    $pixels=str_repeat("\0".str_repeat("\xC8\x50\x28",$width),$height);
+    return "\x89PNG\r\n\x1a\n".$chunk('IHDR',pack('NNCCCCC',$width,$height,8,2,0,0,0)).$chunk('IDAT',gzcompress($pixels)).$chunk('IEND','');
+}
 function expire(PDO $pdo, int $id): void {
     $stmt=$pdo->prepare('UPDATE Auction SET endsAt=? WHERE auctionID=?');
     $stmt->execute([gmdate('Y-m-d H:i:s',time()-1), $id]);
@@ -85,12 +92,12 @@ run_test('registration persists a password hash and roles', function()use($pdo,$
     }
 });
 run_test('core tables and attributes match the expected schema',function()use($pdo){
-    // The group ER model, plus what was added afterwards: SaleOrder.completedAt, the Rating table and Auction.buyNowPrice.
+    // The group ER model, plus what was added afterwards: SaleOrder.completedAt, the Rating table, Auction.buyNowPrice and Auction.photoFile.
     $expected=[
         'User'=>['userID','email','firstName','lastName','passwordHash','createdAt'],
         'Buyer'=>['userID'], 'Seller'=>['userID'],
         'Category'=>['categoryID','name','description'],
-        'Auction'=>['auctionID','sellerID','categoryID','title','description','itemCondition','startingPrice','reservePrice','buyNowPrice','bidIncrement','startsAt','endsAt','status'],
+        'Auction'=>['auctionID','sellerID','categoryID','title','description','itemCondition','startingPrice','reservePrice','buyNowPrice','photoFile','bidIncrement','startsAt','endsAt','status'],
         'Bid'=>['bidID','auctionID','buyerID','amount','placedAt'],
         'WatchlistEntry'=>['buyerID','auctionID','watchedAt'],
         'SaleOrder'=>['orderID','auctionID','winningBidID','status','createdAt','completedAt'],
@@ -642,6 +649,99 @@ run_test('unread count covers only the user\'s own unread notifications and clea
     check($service->unreadCount(999999)===0,'An unknown user had unread notifications');
 });
 
+run_test('an auction keeps the file name of its photo; an edit replaces or removes it, and no two auctions share a file',function()use($service,$pdo,$sellerId,$buyerId,$category){
+    $one=str_repeat('a',32).'.jpg';$two=str_repeat('b',32).'.png';
+    $id=$service->createAuction($sellerId,auction_data($category,['title'=>'Photo listing 70411','photo_file'=>$one]));
+    $a=$service->auction($id);
+    check($a['photo_file']===$one,'The photo file name was not stored');
+    $plain=$service->createAuction($sellerId,auction_data($category,['title'=>'No photo listing 70411']));
+    check($service->auction($plain)['photo_file']===null,'An auction without a photo reported one');
+    $listed=array_values(array_filter($service->browse(),fn($row)=>$row['id']===$id));
+    check(count($listed)===1 && $listed[0]['photo_file']===$one,'Browse did not carry the photo');
+    // Only the names that PhotoStore gives out are accepted.
+    foreach(['../../etc/passwd','photo.php','a.jpg',str_repeat('a',32).'.gif',str_repeat('A',32).'.jpg',['x']] as $bad) {
+        rejects(fn()=>$service->createAuction($sellerId,auction_data($category,['photo_file'=>$bad])),'Photo name accepted: '.json_encode($bad));
+    }
+    $same=['title'=>$a['title'],'description'=>$a['description'],'item_condition'=>(string)$a['item_condition'],'category_id'=>$a['category_id']];
+    $service->watch($buyerId,$id);
+    $before=count($service->notifications($buyerId));
+    // An edit that does not mention the photo leaves it alone.
+    check($service->updateAuction($sellerId,$id,$same)===null && $service->auction($id)['photo_file']===$one,'An edit without a photo change touched the photo');
+    check(count($service->notifications($buyerId))===$before,'An unchanged edit notified the watcher');
+    // Replacing reports the file that is no longer used, and tells the watchers.
+    check($service->updateAuction($sellerId,$id,$same+['photo_file'=>$two])===$one,'Replacing the photo did not report the old file');
+    check($service->auction($id)['photo_file']===$two,'The new photo was not stored');
+    check(count($service->notifications($buyerId))===$before+1,'The watcher was not told about the new photo');
+    check($service->updateAuction($sellerId,$id,$same+['photo_file'=>$two])===null,'Saving the same photo again reported a file to delete');
+    check($service->updateAuction($sellerId,$id,$same+['photo_file'=>null])===$two && $service->auction($id)['photo_file']===null,'Removing the photo failed');
+    rejects(fn()=>$service->updateAuction($sellerId,$id,$same+['photo_file'=>'../x.jpg']),'An edit accepted an invalid photo name');
+    // The database allows any number of auctions without a photo, but never the same file twice.
+    $service->updateAuction($sellerId,$id,$same+['photo_file'=>$one]);
+    integrity_rejects(fn()=>$pdo->exec("UPDATE Auction SET photoFile='$one' WHERE auctionID=$plain"),'Two auctions share one photo file');
+    rejects(fn()=>$service->createAuction($sellerId,auction_data($category,['photo_file'=>$one])),'A second auction was created with the same photo file');
+});
+run_test('the photo store keeps pictures only, under random names inside its own folder',function(){
+    $dir=sys_get_temp_dir().'/auction-photo-test-'.bin2hex(random_bytes(6));
+    mkdir($dir,0700);
+    $file=function(string $name,string $bytes)use($dir): string { file_put_contents($dir.'/'.$name,$bytes); return $dir.'/'.$name; };
+    $store=new PhotoStore($dir.'/photos'); // the folder is created with the first photo
+    $gd=function_exists('imagecreatetruecolor');
+    try {
+        $name=$store->save($file('wide.png',png_bytes(1600,400)));
+        check(PhotoStore::validName($name) && $store->path($name)===$dir.'/photos/'.$name,'A PNG was not stored under a valid name');
+        [$width,$height,$type]=getimagesize($store->path($name));
+        // With GD the photo is fitted inside 1200 pixels and stored as a JPEG; without GD it is stored as it arrived.
+        if($gd) check($type===IMAGETYPE_JPEG && $width===1200 && $height===300 && str_ends_with($name,'.jpg'),'The photo was not resized and stored as a JPEG');
+        else check($type===IMAGETYPE_PNG && $width===1600 && str_ends_with($name,'.png'),'Without GD the photo must be stored unchanged');
+        check(PhotoStore::contentType($name)===($gd?'image/jpeg':'image/png'),'Wrong content type for the stored photo');
+        $small=$store->save($file('small.png',png_bytes(40,30)));
+        check($small!==$name && getimagesize($store->path($small))[0]===40,'A small photo was enlarged, or two photos share a name');
+        // Not pictures, whatever the file is called. A GIF is a picture, but not one of the accepted kinds.
+        $gif="GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
+        foreach(['note.jpg'=>'This is text, not a picture.','script.png'=>'<?php echo 1;','empty.jpg'=>'','tiny.gif'=>$gif] as $bad=>$bytes) {
+            try { $store->save($file($bad,$bytes)); }
+            catch(DomainException) { continue; }
+            throw new RuntimeException($bad.' was accepted as a photo');
+        }
+        // A file that says it holds 6000 x 6000 pixels is refused before anything tries to open it.
+        $huge=png_bytes(1,1);
+        try { $store->save($file('huge.png',substr($huge,0,16).pack('NN',6000,6000).substr($huge,24))); throw new RuntimeException('A 36-megapixel picture was accepted'); }
+        catch(DomainException $e) { check(str_contains($e->getMessage(),'megapixels'),'Unexpected message: '.$e->getMessage()); }
+        check(count(glob($dir.'/photos/*'))===2,'A rejected file was left in the photo folder');
+        if($gd && function_exists('exif_read_data')) {
+            // A phone stores a portrait photo sideways with the note "turn a quarter clockwise" (EXIF orientation 6).
+            ob_start();imagejpeg(imagecreatetruecolor(60,20));$jpeg=ob_get_clean();
+            $exif="Exif\0\0MM\0\x2A\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+            $turned=$store->save($file('sideways.jpg',substr($jpeg,0,2)."\xFF\xE1".pack('n',strlen($exif)+2).$exif.substr($jpeg,2)));
+            check((exif_read_data($dir.'/sideways.jpg')['Orientation']??null)===6,'The test photo does not carry the orientation note');
+            [$width,$height]=getimagesize($store->path($turned));
+            check($width===20 && $height===60,'A sideways phone photo was not stored upright');
+            check(!isset(exif_read_data($store->path($turned))['Orientation']),'The stored photo still carries metadata');
+            $store->delete($turned);
+        }
+        // What the upload form can send.
+        check($store->saveUpload(null)===null && $store->saveUpload(['error'=>UPLOAD_ERR_NO_FILE,'tmp_name'=>''])===null,'No chosen file must mean no photo');
+        foreach([['error'=>UPLOAD_ERR_INI_SIZE,'tmp_name'=>''],['error'=>UPLOAD_ERR_FORM_SIZE,'tmp_name'=>''],['error'=>UPLOAD_ERR_PARTIAL,'tmp_name'=>''],
+                 ['error'=>[0,0],'tmp_name'=>['a','b']],['error'=>UPLOAD_ERR_OK,'tmp_name'=>$dir.'/small.png'],'small.png'] as $entry) {
+            try { $store->saveUpload($entry); }
+            catch(DomainException) { continue; }
+            throw new RuntimeException('Upload entry accepted: '.json_encode($entry));
+        }
+        check(count(glob($dir.'/photos/*'))===2,'A rejected upload was stored');
+        // A name is 32 hexadecimal characters and an extension; nothing else reaches a file.
+        foreach(['../wide.png','wide.png',$name.'/../'.$small,strtoupper($name),'',str_repeat('a',32).'.php',str_repeat('a',32).'.jpg'] as $bad) {
+            check($store->path($bad)===null,'path() accepted '.$bad);
+        }
+        $store->delete('../wide.png');
+        check(is_file($dir.'/wide.png'),'delete() removed a file outside the photo folder');
+        $store->delete($name);$store->delete($name);$store->delete(null);
+        check($store->path($name)===null && $store->path($small)!==null,'delete() did not remove exactly the named photo');
+        check(PhotoStore::maxUploadBytes()>0 && PhotoStore::maxUploadBytes()<=PhotoStore::MAX_BYTES && preg_match('/^\d+(\.\d)? (MB|KB)$/',PhotoStore::maxUploadText())===1,'Upload limit is not reported');
+    } finally {
+        foreach(array_merge(glob($dir.'/photos/*')?:[],glob($dir.'/*.*')?:[]) as $left) @unlink($left);
+        @rmdir($dir.'/photos');@rmdir($dir);
+    }
+});
 // MySQL contention test uses independent PHP processes, avoiding inherited PDO sockets.
 if ($mysql) {
     run_test('concurrent equal bids serialize: exactly one succeeds',function()use($service,$pdo,$sellerId,$buyerId,$buyer2Id,$category,$dsn,$user,$password){

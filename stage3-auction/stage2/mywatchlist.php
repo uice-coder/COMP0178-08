@@ -63,7 +63,8 @@ require __DIR__."/header.php";
                     watcher_outcome($auction),
                     null,
                     // The buy-now price while the auction is running.
-                    $auction['outcome'] === 'running' && $auction['buy_now_cents'] !== null ? $auction['buy_now_cents'] / 100 : null
+                    $auction['outcome'] === 'running' && $auction['buy_now_cents'] !== null ? $auction['buy_now_cents'] / 100 : null,
+                    $auction['photo_file']
                 );
                 ?>
             <?php endforeach; ?>

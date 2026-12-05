@@ -1,7 +1,9 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/utilities.php';
 require_once __DIR__ . '/../src/AuctionService.php';
+require_once __DIR__ . '/../src/PhotoStore.php';
 session_start();
 
 if (empty($_SESSION['userID']) || empty($_SESSION['is_seller'])) {
@@ -10,6 +12,12 @@ if (empty($_SESSION['userID']) || empty($_SESSION['is_seller'])) {
 }
 $userId = (int) $_SESSION['userID'];
 $isPost = $_SERVER['REQUEST_METHOD'] === 'POST';
+
+// When the photo makes the request larger than the server accepts, PHP drops every form field.
+if ($isPost && empty($_POST) && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
+    http_response_code(413);
+    exit('The upload is too large. Go back and choose a smaller photo.');
+}
 
 // The form is opened with ?item_id=..., and posts the same ID back as auction_id.
 $auctionId = $isPost
@@ -48,18 +56,35 @@ try {
             $fields[$name] = $value;
         }
 
+        $changes = [
+            'title' => $fields['auctionTitle'],
+            'description' => $fields['auctionDetails'],
+            'item_condition' => $fields['auctionCondition'],
+            'category_id' => $fields['auctionCategory'],
+        ];
+        $photos = new PhotoStore(photo_dir());
+        $newPhoto = null;
         try {
+            // A new photo replaces the current one; ticking "Remove" without a new photo leaves the listing with none.
+            $newPhoto = $photos->saveUpload($_FILES['auctionPhoto'] ?? null);
+            if ($newPhoto !== null) {
+                $changes['photo_file'] = $newPhoto;
+            } elseif (($_POST['removePhoto'] ?? '') === '1') {
+                $changes['photo_file'] = null;
+            }
             // The service checks the owner, that there are no bids yet, and each value.
-            $service->updateAuction($userId, $auctionId, [
-                'title' => $fields['auctionTitle'],
-                'description' => $fields['auctionDetails'],
-                'item_condition' => $fields['auctionCondition'],
-                'category_id' => $fields['auctionCategory'],
-            ]);
+            $unusedPhoto = $service->updateAuction($userId, $auctionId, $changes);
         } catch (DomainException $exception) {
+            // Nothing was saved, so a photo stored a moment ago is not kept.
+            $photos->delete($newPhoto);
             http_response_code(422);
             exit(htmlspecialchars($exception->getMessage(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
+        } catch (Throwable $exception) {
+            $photos->delete($newPhoto);
+            throw $exception;
         }
+        // The file of a replaced or removed photo is deleted once the change is saved.
+        $photos->delete($unusedPhoto);
 
         header('Location: listing.php?item_id=' . $auctionId, true, 303);
         exit;
@@ -99,7 +124,8 @@ require __DIR__ . '/header.php';
   <h2 class="my-3">Edit listing</h2>
   <div class="card">
     <div class="card-body">
-      <form method="post" action="edit_auction.php">
+      <!-- A form that sends a file must use multipart/form-data. -->
+      <form method="post" action="edit_auction.php" enctype="multipart/form-data">
         <input type="hidden" name="csrf_token" value="<?= $escape($_SESSION['csrf_token']) ?>">
         <input type="hidden" name="auction_id" value="<?= $auctionId ?>">
         <div class="form-group row">
@@ -128,6 +154,27 @@ require __DIR__ . '/header.php';
                 <option value="<?= (int) $category['id'] ?>"<?= (int) $category['id'] === $auction['category_id'] ? ' selected' : '' ?>><?= $escape($category['name']) ?></option>
               <?php endforeach; ?>
             </select>
+          </div>
+        </div>
+        <div class="form-group row">
+          <label for="auctionPhoto" class="col-sm-2 col-form-label text-right">Photo</label>
+          <div class="col-sm-10">
+            <?php if ($auction['photo_file'] !== null): ?>
+              <img class="photo-preview d-block mb-2" src="<?= $escape(photo_url($auction['photo_file'])) ?>" alt="Current photo of <?= $escape($auction['title']) ?>">
+            <?php else: ?>
+              <p class="form-control-plaintext text-muted">This listing has no photo yet.</p>
+            <?php endif; ?>
+            <input type="file" class="form-control-file" id="auctionPhoto" name="auctionPhoto" accept="image/jpeg,image/png,image/webp" aria-describedby="photoHelp">
+            <small id="photoHelp" class="form-text text-muted">
+              Optional. <?= $auction['photo_file'] !== null ? 'Choose a file to replace the current photo.' : 'Choose a file to add a photo.' ?>
+              JPEG, PNG or WebP, up to <?= PhotoStore::maxUploadText() ?>.
+            </small>
+            <?php if ($auction['photo_file'] !== null): ?>
+              <div class="form-check mt-2">
+                <input type="checkbox" class="form-check-input" id="removePhoto" name="removePhoto" value="1">
+                <label class="form-check-label" for="removePhoto">Remove the current photo</label>
+              </div>
+            <?php endif; ?>
           </div>
         </div>
         <p class="text-muted">The prices and the end time cannot be changed. This listing can be edited until it receives its first bid.</p>

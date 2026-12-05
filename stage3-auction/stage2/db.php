@@ -20,6 +20,11 @@ function load_env(): void {
         putenv($key . '=' . $value);
     }
 }
+// finding the folder for uploaded item photos: PHOTO_DIR, or storage/photos when it is not set
+function photo_dir(): string {
+    load_env();
+    return getenv('PHOTO_DIR') ?: dirname(__DIR__) . '/storage/photos';
+}
 // opening the database connection
 function connect_db(): PDO {
     // reusing the connection when the page and the navigation bar both ask for one
