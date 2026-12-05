@@ -74,7 +74,7 @@ include_once("header.php");
         <div class="form-group row">
           <label for="auctionCategory" class="col-sm-2 col-form-label text-right">Category</label>
           <div class="col-sm-10">
-            <select class="form-control" id="auctionCategory" name="auctionCategory"required>
+            <select class="form-control" id="auctionCategory" name="auctionCategory" required>
               <option value="" selected disabled>Choose...</option>
               <?php foreach($categories as $category):?>
                 <option value="<?php echo (int)$category['categoryID'];?>">
@@ -92,7 +92,7 @@ include_once("header.php");
               <div class="input-group-prepend">
                 <span class="input-group-text">£</span>
               </div>
-              <input type="number" class="form-control" id="auctionStartPrice" name="auctionStartPrice" min="0.01" step="0.01"required>
+              <input type="number" class="form-control" id="auctionStartPrice" name="auctionStartPrice" min="0.01" step="0.01" required>
             </div>
             <small id="startBidHelp" class="form-text text-muted"><span class="text-danger">* Required.</span> Initial bid amount.</small>
           </div>
@@ -104,7 +104,7 @@ include_once("header.php");
               <div class="input-group-prepend">
                 <span class="input-group-text">£</span>
               </div>
-              <input type="number" class="form-control" id="auctionBidIncrement" name="auctionBidIncrement" min="0.01" step="0.01"required>
+              <input type="number" class="form-control" id="auctionBidIncrement" name="auctionBidIncrement" min="0.01" step="0.01" required>
             </div>
             <small class="form-text text-muted">*Required. Minimum increase between bids.</small>
           </div>

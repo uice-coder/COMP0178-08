@@ -7,8 +7,9 @@
 <form method="POST" action="process_registration.php">
   <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
   <div class="form-group row">
-    <label for="accountType" class="col-sm-2 col-form-label text-right">Registering as a:</label>
-	<div class="col-sm-10">
+    <!-- The two radio buttons have their own labels; this text names the group. -->
+    <span id="accountTypeLabel" class="col-sm-2 col-form-label text-right">Registering as a:</span>
+	<div class="col-sm-10" role="radiogroup" aria-labelledby="accountTypeLabel">
 	  <div class="form-check form-check-inline">
         <input class="form-check-input" type="radio" name="accountType" id="accountBuyer" value="buyer" checked>
         <label class="form-check-label" for="accountBuyer">Buyer</label>
@@ -30,21 +31,22 @@
   <div class="form-group row">
     <label for="lastName" class="col-sm-2 col-form-label text-right">Last name</label>
     <div class="col-sm-10">
-      <input type="text" class="form-control" id="lastname" name="lastName" placeholder="Last name" required>
+      <input type="text" class="form-control" id="lastName" name="lastName" placeholder="Last name" required>
       <small id="lastNameHelp" class="form-text text-muted"><span class="text-danger">*required.</span></small>
     </div>
   </div>
   <div class="form-group row">
-    <label for="email" class="col-sm-2 col-form-label text-right">Email</label>
+    <!-- The login pop-up in the header already uses the ids "email" and "password". -->
+    <label for="registerEmail" class="col-sm-2 col-form-label text-right">Email</label>
 	<div class="col-sm-10">
-      <input type="email" class="form-control" id="email" name="email" placeholder="Email" required>
+      <input type="email" class="form-control" id="registerEmail" name="email" placeholder="Email" required>
       <small id="emailHelp" class="form-text text-muted"><span class="text-danger">* Required.</span></small>
 	</div>
   </div>
   <div class="form-group row">
-    <label for="password" class="col-sm-2 col-form-label text-right">Password</label>
+    <label for="registerPassword" class="col-sm-2 col-form-label text-right">Password</label>
     <div class="col-sm-10">
-      <input type="password" class="form-control" id="password" name="password" placeholder="Password" required>
+      <input type="password" class="form-control" id="registerPassword" name="password" placeholder="Password" required>
       <small id="passwordHelp" class="form-text text-muted"><span class="text-danger">* Required.</span></small>
     </div>
   </div>
@@ -61,6 +63,8 @@
 </form>
 
 <div class="text-center">Already have an account? <a href="" data-toggle="modal" data-target="#loginModal">Login</a>
+
+</div>
 
 </div>
 

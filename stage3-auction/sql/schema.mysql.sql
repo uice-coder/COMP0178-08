@@ -1,12 +1,14 @@
 -- COMP0178-08 final ER model, implemented directly. Money is GBP DECIMAL(10,2); dates UTC.
 -- Select an EMPTY database. This script never drops existing application data.
+-- Dates are DATETIME, not TIMESTAMP: MariaDB before 10.10 and MySQL 5.7 give a TIMESTAMP column a default and an
+-- "ON UPDATE CURRENT_TIMESTAMP" of their own, which would change startsAt whenever an auction is updated.
 CREATE TABLE `User` (
  userID INTEGER AUTO_INCREMENT PRIMARY KEY,
  email VARCHAR(255) NOT NULL UNIQUE,
  firstName VARCHAR(100) NOT NULL,
  lastName VARCHAR(100) NOT NULL,
  passwordHash VARCHAR(255) NOT NULL,
- createdAt TIMESTAMP NOT NULL
+ createdAt DATETIME NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE Buyer (
  userID INTEGER PRIMARY KEY,
@@ -34,8 +36,8 @@ CREATE TABLE Auction (
  -- Added after the ER model: the file name of the item's photo. The file itself is kept in storage/photos.
  photoFile VARCHAR(100) UNIQUE,
  bidIncrement DECIMAL(10,2) NOT NULL CHECK (bidIncrement > 0),
- startsAt TIMESTAMP NOT NULL,
- endsAt TIMESTAMP NOT NULL,
+ startsAt DATETIME NOT NULL,
+ endsAt DATETIME NOT NULL,
  status VARCHAR(30) NOT NULL DEFAULT 'open' CHECK (status IN ('open','sold','unsold','cancelled')),
  FOREIGN KEY (sellerID) REFERENCES Seller(userID),
  FOREIGN KEY (categoryID) REFERENCES Category(categoryID),
@@ -51,7 +53,7 @@ CREATE TABLE Bid (
  auctionID INTEGER NOT NULL,
  buyerID INTEGER NOT NULL,
  amount DECIMAL(10,2) NOT NULL CHECK (amount > 0),
- placedAt TIMESTAMP NOT NULL,
+ placedAt DATETIME NOT NULL,
  FOREIGN KEY (auctionID) REFERENCES Auction(auctionID),
  FOREIGN KEY (buyerID) REFERENCES Buyer(userID),
  UNIQUE KEY bid_identity_auction (auctionID, bidID),
@@ -61,7 +63,7 @@ CREATE TABLE Bid (
 CREATE TABLE WatchlistEntry (
  buyerID INTEGER NOT NULL,
  auctionID INTEGER NOT NULL,
- watchedAt TIMESTAMP NOT NULL,
+ watchedAt DATETIME NOT NULL,
  PRIMARY KEY (buyerID, auctionID),
  FOREIGN KEY (buyerID) REFERENCES Buyer(userID),
  FOREIGN KEY (auctionID) REFERENCES Auction(auctionID)
@@ -71,8 +73,8 @@ CREATE TABLE SaleOrder (
  auctionID INTEGER NOT NULL UNIQUE,
  winningBidID INTEGER NOT NULL UNIQUE,
  status VARCHAR(30) NOT NULL DEFAULT 'awaiting_payment' CHECK (status IN ('awaiting_payment','completed')),
- createdAt TIMESTAMP NOT NULL,
- completedAt TIMESTAMP NULL DEFAULT NULL,
+ createdAt DATETIME NOT NULL,
+ completedAt DATETIME NULL DEFAULT NULL,
  FOREIGN KEY (auctionID) REFERENCES Auction(auctionID),
  FOREIGN KEY (auctionID, winningBidID) REFERENCES Bid(auctionID, bidID),
  CHECK ((status = 'awaiting_payment' AND completedAt IS NULL) OR (status = 'completed' AND completedAt IS NOT NULL))
@@ -83,7 +85,7 @@ CREATE TABLE Rating (
  orderID INTEGER PRIMARY KEY,
  stars TINYINT NOT NULL CHECK (stars BETWEEN 1 AND 5),
  comment VARCHAR(500),
- createdAt TIMESTAMP NOT NULL,
+ createdAt DATETIME NOT NULL,
  FOREIGN KEY (orderID) REFERENCES SaleOrder(orderID)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 -- Application infrastructure extensions; not additional core ER entities.

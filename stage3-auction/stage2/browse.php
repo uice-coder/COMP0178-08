@@ -118,7 +118,7 @@
           <option value="pricehigh" <?php if($ordering==="pricehigh") echo "selected"; ?>>
             Price (high to low)
           </option>
-          <option value="date"<?php if($ordering==="date") echo "selected"; ?>>
+          <option value="date" <?php if($ordering==="date") echo "selected"; ?>>
             Soonest expiry
           </option>
         </select>
@@ -239,11 +239,12 @@
 <?php
 
   // Copy any currently-set GET variables to the URL.
-  $querystring = http_build_query([
+  // The query string goes into an href, so its "&" separators are written as "&amp;".
+  $querystring = htmlspecialchars(http_build_query([
     "keyword"=>$keyword,
     "cat"=>$category,
     "order_by"=>$ordering,
-    "show"=>$show]);
+    "show"=>$show]), ENT_QUOTES, 'UTF-8');
   
   $querystring .="&amp;";
 
