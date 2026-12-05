@@ -147,7 +147,7 @@ The PHP code uses no packages (no Composer, no npm), and the Python test uses on
 | Popper | 1.16.0 | CDN link in `stage2/footer.php` |
 | Font Awesome | 4.7.0 | CDN link in `stage2/header.php` |
 
-jQuery, Popper and Font Awesome need no installation, only an internet connection when a page loads. `stage2/css/custom.css` is the site's own stylesheet, not a library.
+jQuery, Popper and Font Awesome need no installation, only an internet connection when a page loads. `stage2/css/custom.css` is the site's own stylesheet, not a library, and `stage2/img/logo.svg` is the site's own logo, drawn for this project.
 
 ### Installing Bootstrap
 

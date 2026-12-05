@@ -134,6 +134,9 @@ def run(url, database, photo_dir):
     assert 'Bootstrap' in request(guest, 'css/bootstrap.min.css')
     request(guest, 'css/custom.css')
     assert 'Bootstrap' in request(guest, 'js/bootstrap.bundle.min.js')
+    # The logo in the top bar is a file of our own; its alt text gives the site's name to a screen reader.
+    assert '<img class="site-logo" src="img/logo.svg" alt="Auction-it"' in dual_nav
+    assert '<svg' in request(guest, 'img/logo.svg')
     done('bundled presentation assets')
 
     with sqlite3.connect(database) as db:

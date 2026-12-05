@@ -43,3 +43,6 @@
   .listing-text { flex-basis: 0; margin-right: 0 !important; }
   .listing-price { flex-basis: 100%; margin-top: .5rem; }
 }
+
+/* The logo in the top bar. The file is a drawing that scales to any size, so only its height is set. */
+.site-logo { display: block; height: 44px; width: auto; }

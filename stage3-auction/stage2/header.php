@@ -50,7 +50,8 @@
 
 <!-- Navbars -->
 <nav class="navbar navbar-expand-lg navbar-light bg-light mx-2">
-  <a class="navbar-brand" href="#">Auction-it</a>
+  <!-- The logo is a picture of the site's name, so its alt text is the name. -->
+  <a class="navbar-brand py-0" href="#"><img class="site-logo" src="img/logo.svg" alt="Auction-it" width="162" height="44"></a>
   <ul class="navbar-nav ml-auto">
     <li class="nav-item">
     
