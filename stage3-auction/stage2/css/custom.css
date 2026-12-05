@@ -46,3 +46,84 @@
 
 /* The logo in the top bar. The file is a drawing that scales to any size, so only its height is set. */
 .site-logo { display: block; height: 44px; width: auto; }
+
+
+/* The colours of the logo, used in place of Bootstrap's default blue. Links and buttons take the teal,
+   a little deeper than in the logo so that text and white button labels are easy to read.
+   The badges take the indigo. */
+:root {
+  --logo-teal: #0c7a8e;
+  --logo-teal-dark: #095e6e;
+  --logo-teal-ring: rgba(12, 122, 142, .35);
+  --logo-indigo: #4f3bcb;
+  --logo-indigo-bright: #a99dfb;
+}
+
+/* Links */
+a { color: var(--logo-teal); }
+a:hover { color: var(--logo-teal-dark); }
+
+/* Form fields: the border and ring of the field being typed in, and ticked boxes.
+   This comes before the buttons because two full-width buttons are also styled as form fields. */
+.form-control:focus {
+  border-color: #7fc3cf;
+  box-shadow: 0 0 0 .2rem var(--logo-teal-ring);
+}
+input[type="checkbox"], input[type="radio"] { accent-color: var(--logo-teal); }
+
+/* The main buttons, such as Search, Place bid and Save changes */
+.btn-primary,
+.btn-primary.disabled,
+.btn-primary:disabled {
+  color: #fff;
+  background-color: var(--logo-teal);
+  border-color: var(--logo-teal);
+}
+.btn-primary:hover,
+.btn-primary:focus,
+.btn-primary:not(:disabled):not(.disabled):active {
+  color: #fff;
+  background-color: var(--logo-teal-dark);
+  border-color: var(--logo-teal-dark);
+}
+
+/* The outlined buttons, such as Add to watchlist and Edit listing */
+.btn-outline-primary,
+.btn-outline-primary.disabled,
+.btn-outline-primary:disabled {
+  color: var(--logo-teal);
+  border-color: var(--logo-teal);
+}
+.btn-outline-primary:hover,
+.btn-outline-primary:not(:disabled):not(.disabled):active {
+  color: #fff;
+  background-color: var(--logo-teal);
+  border-color: var(--logo-teal);
+}
+
+/* The ring around a button or a page number that has the keyboard focus */
+.btn-primary:focus,
+.btn-primary:not(:disabled):not(.disabled):active:focus,
+.btn-outline-primary:focus,
+.btn-outline-primary:not(:disabled):not(.disabled):active:focus,
+.page-link:focus {
+  box-shadow: 0 0 0 .2rem var(--logo-teal-ring);
+}
+
+/* The page numbers under the Browse list */
+.page-link { color: var(--logo-teal); }
+.page-link:hover { color: var(--logo-teal-dark); }
+.page-item.active .page-link {
+  color: #fff;
+  background-color: var(--logo-teal);
+  border-color: var(--logo-teal);
+}
+
+/* The "Running" and "Unread" badges, and the count of unread notifications in the dark menu bar */
+.badge-primary { color: #fff; background-color: var(--logo-indigo); }
+.navbar-dark .badge-primary { color: #1b1150; background-color: var(--logo-indigo-bright); }
+
+/* An item's title is black and its description is teal, in the lists and on the listing page.
+   A title in a list is still a link: it turns teal and is underlined when the pointer is over it. */
+.listing-text h5 a:not(:hover) { color: #212529; }
+.listing-description, .itemDescription { color: var(--logo-teal); }

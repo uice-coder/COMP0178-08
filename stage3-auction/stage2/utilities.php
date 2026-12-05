@@ -198,7 +198,7 @@ function print_listing_li($item_id, $title, $desc, $price, $num_bids, $end_time,
   echo('
     <li class="list-group-item d-flex justify-content-between listing-row">
     <a class="listing-thumb mr-3" href="listing.php?item_id=' . $safe_id . '" tabindex="-1" aria-hidden="true">' . $thumb_html . '</a>
-    <div class="p-2 mr-5 flex-grow-1 listing-text"><h5><a href="listing.php?item_id=' . $safe_id . '">' . $safe_title . '</a></h5>' . $category_html . $safe_description . $outcome_html . '</div>
+    <div class="p-2 mr-5 flex-grow-1 listing-text"><h5><a href="listing.php?item_id=' . $safe_id . '">' . $safe_title . '</a></h5>' . $category_html . '<div class="listing-description">' . $safe_description . '</div>' . $outcome_html . '</div>
     <div class="text-center text-nowrap listing-price"><span style="font-size: 1.5em">£' . number_format($price, 2) . '</span><br/>' . $num_bids . $bid . '<br/>' . $time_remaining . $buy_now_html . '</div>
   </li>'
   );
