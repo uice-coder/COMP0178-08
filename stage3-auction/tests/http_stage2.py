@@ -143,6 +143,22 @@ def run(url, database, photo_dir):
         scalar = lambda sql, args=(): db.execute(sql, args).fetchone()[0]
         buyer_id = scalar("SELECT userID FROM User WHERE email='buyer@example.test'")
         rival_id = scalar("SELECT userID FROM User WHERE email='rival@example.test'")
+
+        # The demo data has no cancelled auction and none without a photo, so one is made here before anything
+        # else is checked: the dual-role account lists a camping stove, the buyer watches it, and its seller
+        # cancels it before anyone bids. The checks further down look for it in each list.
+        stove_form = {'csrf_token': csrf_token(request(both, 'create_auction.php'), 'create_auction_result.php'),
+                      'auctionTitle': 'Camping stove', 'auctionDetails': 'A two-ring camping stove with its carry case.',
+                      'auctionCondition': 'Used — good', 'auctionCategory': scalar("SELECT categoryID FROM Category WHERE name='Sports'"),
+                      'auctionStartPrice': '16.00', 'auctionBidIncrement': '1.00', 'auctionReservePrice': '20.00',
+                      'auctionEndDate': time.strftime('%Y-%m-%dT%H:%M', time.gmtime(time.time() + 3 * 86400))}
+        assert 'Auction successfully created!' in request(both, 'create_auction_result.php', stove_form)
+        stove_id = scalar("SELECT auctionID FROM Auction WHERE title='Camping stove'")
+        stove_url = f'listing.php?item_id={stove_id}'
+        request(buyer, 'watchlist_action.php', {'auction_id': stove_id, 'action': 'watch',
+                                                'csrf_token': csrf_token(request(buyer, stove_url), 'watchlist_action.php')})
+        assert 'Auction cancelled.' in request(both, 'cancel_auction.php', {
+            'auction_id': stove_id, 'csrf_token': csrf_token(request(both, stove_url), 'cancel_auction.php')})
         listing = 'listing.php?item_id=1'
         assert scalar('SELECT COUNT(*) FROM Bid WHERE auctionID=1') == 2
         assert 'action="place_bid.php"' not in request(seller, listing)
@@ -171,7 +187,9 @@ def run(url, database, photo_dir):
         second_page = request(guest, 'browse.php?page=2')
         assert first_page.count('<li class="list-group-item') == 10 and 'page=2' in first_page
         assert second_page.count('<li class="list-group-item') == 3
-        assert 'Completed demo' not in first_page + second_page and 'Cancelled demo' not in first_page + second_page
+        # The four demo auctions that are over, and the cancelled stove, do not appear among the running ones.
+        over = ['Chaise longue', 'Wristwatch', 'Silver ring', 'Wireless speaker', 'Camping stove']
+        assert not any(title in first_page + second_page for title in over)
         for category_id in range(1, 6):
             assert request(guest, f'browse.php?cat={category_id}').count('<li class="list-group-item') >= 2, category_id
         done('demo data fills two Browse pages and gives every category at least two auctions')
@@ -196,28 +214,28 @@ def run(url, database, photo_dir):
             return page[start:page.index('</li>', start)]
         running = request(guest, 'browse.php?order_by=date')
         assert 'Category: <span class="category-name">Sports</span>' in browse_row(running, 'City bicycle') and 'badge' not in browse_row(running, 'City bicycle')
-        assert 'Completed demo' not in running and 'Cancelled demo' not in running
+        assert not any(title in running for title in over)
         assert '<option value="running" selected>' in running
         finished = request(guest, 'browse.php?show=finished')
         assert '<option value="finished" selected>' in finished and 'City bicycle' not in finished
         assert finished.count('<li class="list-group-item') == 5
-        assert '<span class="badge badge-success">Sold</span> Sold for £35.00.' in browse_row(finished, 'Completed demo: chaise longue')
-        assert 'Category: <span class="category-name">Home &amp; Garden</span>' in browse_row(finished, 'Completed demo: chaise longue')
-        assert '<span class="badge badge-secondary">Not sold</span> No bids.' in browse_row(finished, 'Completed demo: wristwatch')
-        assert '<span class="badge badge-secondary">Not sold</span> The reserve price was not met.' in browse_row(finished, 'Completed demo: wireless speaker')
-        stove = browse_row(finished, 'Cancelled demo: camping stove')
+        assert '<span class="badge badge-success">Sold</span> Sold for £35.00.' in browse_row(finished, 'Chaise longue')
+        assert 'Category: <span class="category-name">Home &amp; Garden</span>' in browse_row(finished, 'Chaise longue')
+        assert '<span class="badge badge-secondary">Not sold</span> No bids.' in browse_row(finished, 'Wristwatch')
+        assert '<span class="badge badge-secondary">Not sold</span> The reserve price was not met.' in browse_row(finished, 'Wireless speaker')
+        stove = browse_row(finished, 'Camping stove')
         assert '<span class="badge badge-secondary">Cancelled</span>' in stove and 'This auction was cancelled' in stove
         # The speaker's £60 reserve is not shown, and the page links keep the choice.
         assert '£60.00' not in finished and 'show=finished&amp;page=1' in finished
         electronics_id = scalar("SELECT categoryID FROM Category WHERE name='Electronics'")
         finished_electronics = request(guest, f'browse.php?show=finished&cat={electronics_id}')
-        assert 'Completed demo: wireless speaker' in finished_electronics and 'Completed demo: chaise longue' not in finished_electronics
+        assert 'Wireless speaker' in finished_electronics and 'Chaise longue' not in finished_electronics
         finished_search = request(guest, 'browse.php?show=finished&keyword=stove')
-        assert finished_search.count('<li class="list-group-item') == 1 and 'Cancelled demo: camping stove' in finished_search
+        assert finished_search.count('<li class="list-group-item') == 1 and 'Camping stove' in finished_search
         assert 'City bicycle' in request(guest, 'browse.php?show=anything&keyword=bicycle')
         done('browse rows show their category, and finished auctions can be listed with their outcome')
 
-        # The initial buyer watches the bicycle and camera, and four finished auctions. Rival watches none of them.
+        # The initial buyer watches the bicycle and camera, three finished demo auctions and the stove. Rival watches none of them.
         watch_page = request(buyer, 'mywatchlist.php')
         assert 'Compact zoom camera' in watch_page and 'Brass table lamp' not in watch_page
         # The bicycle ends a day before the camera, so it is listed first.
@@ -232,21 +250,21 @@ def run(url, database, photo_dir):
             start = page.index(title)
             return page[start:page.index('</li>', start)]
         assert 'badge' not in row(watch_page, 'City bicycle') and 'remaining' in row(watch_page, 'City bicycle')
-        assert watch_page.index('Compact zoom camera') < watch_page.index('Completed demo: chaise longue')
-        assert '<span class="badge badge-success">Won</span> You won it for £35.00. It is under My Orders.' in row(watch_page, 'Completed demo: chaise longue')
-        assert '<span class="badge badge-secondary">Sold</span> Sold to another buyer for £24.00.' in row(watch_page, 'Completed demo: silver ring')
-        assert '<span class="badge badge-secondary">Not sold</span> The reserve price was not met.' in row(watch_page, 'Completed demo: wireless speaker')
-        stove_row = row(watch_page, 'Cancelled demo: camping stove')
+        assert watch_page.index('Compact zoom camera') < watch_page.index('Chaise longue')
+        assert '<span class="badge badge-success">Won</span> You won it for £35.00. It is under My Orders.' in row(watch_page, 'Chaise longue')
+        assert '<span class="badge badge-secondary">Sold</span> Sold to another buyer for £24.00.' in row(watch_page, 'Silver ring')
+        assert '<span class="badge badge-secondary">Not sold</span> The reserve price was not met.' in row(watch_page, 'Wireless speaker')
+        stove_row = row(watch_page, 'Camping stove')
         assert '<span class="badge badge-secondary">Cancelled</span> The seller cancelled this auction.' in stove_row
         assert 'This auction was cancelled' in stove_row and 'remaining' not in stove_row
         # The speaker's £60 reserve stays hidden from the watcher.
         assert '£60.00' not in watch_page
         # Watching before the auction finished brought the buyer a notification for each of these two.
         buyer_notices = request(buyer, 'notifications.php')
-        assert 'Completed demo: silver ring sold for £24.00.' in buyer_notices
-        assert 'Cancelled demo: camping stove was cancelled by its seller.' in buyer_notices
+        assert 'Silver ring sold for £24.00.' in buyer_notices
+        assert 'Camping stove was cancelled by its seller.' in buyer_notices
         # The seller's own list says the same about a cancelled auction.
-        own_stove = row(request(both, 'mylistings.php'), 'Cancelled demo: camping stove')
+        own_stove = row(request(both, 'mylistings.php'), 'Camping stove')
         assert 'This auction was cancelled' in own_stove and 'remaining' not in own_stove
         done('watchlist shows the outcome of finished auctions without the reserve price')
 
@@ -273,9 +291,9 @@ def run(url, database, photo_dir):
         request(both, 'watchlist_action.php', watch | {'auction_id': 3, 'csrf_token': both_token, 'action': 'watch'}, expected=422)
         done('watch service rejects seller-only and own-auction requests')
 
-        assert 'Completed demo: chaise longue' in request(buyer, 'myorders.php')
-        assert 'Completed demo: chaise longue' in request(seller, 'myorders.php')
-        assert 'Completed demo: chaise longue' not in request(rival, 'myorders.php')
+        assert 'Chaise longue' in request(buyer, 'myorders.php')
+        assert 'Chaise longue' in request(seller, 'myorders.php')
+        assert 'Chaise longue' not in request(rival, 'myorders.php')
         request(guest, 'myorders.php', expected=403)
         done('order rendering, buyer/seller access and privacy')
 
@@ -631,12 +649,12 @@ def run(url, database, photo_dir):
         assert 'To PixelFox B for £40.00. Payment awaited.' in row(request(seller, 'mylistings.php'), 'HTTP buy-now listing')
         done('buy now sells the item at once to one buyer; a later buyer and a later bid are refused, and everyone involved is notified')
 
-        # Item photos. Every demo auction except the cancelled camping stove has one, stored by setup.
+        # Item photos. Every demo auction has one, stored by setup. The camping stove made above has none.
         stored = lambda: sorted(path.name for path in photo_dir.iterdir())
         photo_of = lambda auction_id: scalar('SELECT photoFile FROM Auction WHERE auctionID=?', (auction_id,))
         with_photo = lambda: scalar('SELECT COUNT(*) FROM Auction WHERE photoFile IS NOT NULL')
         shown_photo = lambda page: re.search(r'<div class="listing-photo mb-3">\s*<img src="photo\.php\?f=([^"]+)"\s+alt="([^"]*)">', page)
-        assert with_photo() == 17 and len(stored()) == 17 and photo_of(18) is None
+        assert with_photo() == 17 and len(stored()) == 17 and photo_of(stove_id) is None
         keyboard_photo = photo_of(9)
         assert re.fullmatch(r'[0-9a-f]{32}\.jpg', keyboard_photo) and keyboard_photo in stored()
         assert shown_photo(request(guest, 'listing.php?item_id=9')).groups() == (keyboard_photo, 'Photo of Mechanical keyboard')
@@ -649,9 +667,9 @@ def run(url, database, photo_dir):
         assert thumb.format(2, picture.format(photo_of(2))) in request(buyer, 'mywatchlist.php')  # Compact zoom camera
         assert thumb.format(10, picture.format(photo_of(10))) in request(buyer, 'recommendations.php')  # Wireless earbuds
         # An auction without a photo says so on its page and shows a grey box in the lists.
-        stove_page = request(guest, 'listing.php?item_id=18')
+        stove_page = request(guest, stove_url)
         assert 'The seller has not added a photo.' in stove_page and shown_photo(stove_page) is None
-        assert thumb.format(18, '<span class="small">No photo</span>') in request(guest, 'browse.php?show=finished')
+        assert thumb.format(stove_id, '<span class="small">No photo</span>') in request(guest, 'browse.php?show=finished')
         # photo.php sends the stored file as a picture, starts no session, and knows nothing but stored names.
         code, headers, content = fetch(guest, 'photo.php?f=' + keyboard_photo)
         assert code == 200 and content == (photo_dir / keyboard_photo).read_bytes() and content[:2] == b'\xff\xd8'

@@ -49,11 +49,11 @@ try {
         $service->placeBid($rival['id'],$bike,'51.00');
         $service->placeBid($rival['id'],$camera,'30.00');
         $service->placeBid($buyer['id'],$lamp,'15.00');
-        $expired=$create($seller['id'],'Completed demo: chaise longue','A completed example with a qualifying winning bid and a recorded order.','Home & Garden','30.00','35.00',1,['photo'=>'chaise-longue']);
+        $expired=$create($seller['id'],'Chaise longue','A completed example with a qualifying winning bid and a recorded order.','Home & Garden','30.00','35.00',1,['photo'=>'chaise-longue']);
         $service->placeBid($buyer['id'],$expired,'35.00');
         // The buyer also watches four finished auctions, so My Watchlist shows each outcome. This one they win.
         $service->watch($buyer['id'],$expired);
-        $unsold=$create($seller['id'],'Completed demo: wristwatch','A completed example that did not attract any bids.','Collectibles','40.00','50.00',1,['photo'=>'wristwatch']);
+        $unsold=$create($seller['id'],'Wristwatch','A completed example that did not attract any bids.','Collectibles','40.00','50.00',1,['photo'=>'wristwatch']);
         $stmt=$db->prepare('UPDATE Auction SET startsAt=?,endsAt=? WHERE auctionID=?');
         foreach([$expired,$unsold] as $id) $stmt->execute([gmdate('Y-m-d H:i:s',time()-172800),gmdate('Y-m-d H:i:s',time()-60),$id]);
         $service->settleDue();
@@ -82,10 +82,10 @@ try {
         $service->placeBid($rival['id'],$keyboard,'46.00');
         $service->placeBid($rival['id'],$earbuds,'40.00');
         // More finished examples: one sold and paid, one that ended below its reserve, one cancelled.
-        $ring=$create($seller['id'],'Completed demo: silver ring','A completed example with two bidders and an order that has been paid.','Collectibles','20.00','22.00',1,['photo'=>'silver-ring']);
+        $ring=$create($seller['id'],'Silver ring','A completed example with two bidders and an order that has been paid.','Collectibles','20.00','22.00',1,['photo'=>'silver-ring']);
         $service->placeBid($both['id'],$ring,'22.00');
         $service->placeBid($rival['id'],$ring,'24.00');
-        $speaker=$create($seller['id'],'Completed demo: wireless speaker','A completed example whose only bid stayed below the reserve price.','Electronics','45.00','60.00',1,['photo'=>'wireless-speaker']);
+        $speaker=$create($seller['id'],'Wireless speaker','A completed example whose only bid stayed below the reserve price.','Electronics','45.00','60.00',1,['photo'=>'wireless-speaker']);
         $service->placeBid($buyer['id'],$speaker,'45.00');
         // Watched by the buyer: the ring sells to another buyer and the speaker stays below its reserve.
         $service->watch($buyer['id'],$ring);
@@ -98,10 +98,6 @@ try {
             $service->completeOrder($seller['id'],$order['order_id']);
             $service->rateOrder($rival['id'],$order['order_id'],4,'Well packed and posted the next day.');
         }
-        $stove=$create($both['id'],'Cancelled demo: camping stove','A cancelled example: the seller withdrew it before anyone bid.','Sports','16.00','20.00',3);
-        // The buyer watches it first, so the cancellation reaches them as a notification.
-        $service->watch($buyer['id'],$stove);
-        $service->cancelAuction($both['id'],$stove);
         echo "Demo accounts created: seller@example.test, buyer@example.test, rival@example.test, both@example.test.\nDemo password: DemoPass!2026\n";
     }
     echo "Setup complete ($driver). Start: php -S 127.0.0.1:8080 -t stage2\n";
