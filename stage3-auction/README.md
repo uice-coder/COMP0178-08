@@ -205,22 +205,24 @@ php tests/mail_worker.php
 python3 tests/http_stage2.py
 ```
 
-Last verified on 5 December 2026 with PHP 8.5.11:
+Verified with PHP 8.5.11 on 5 December 2026. The rows marked "7 December" were run again on 7 December 2026, on a copy unpacked from the submission zip:
 
 | Suite | Result |
 |---|---|
-| Integration, SQLite | 41 of 41 pass |
-| Integration, MySQL 26.7.0 | 46 of 46 pass (adds five tests for simultaneous bids, buy-now purchases and settlement) |
+| Integration, SQLite | 41 of 41 pass (also 7 December) |
+| Integration, MySQL 26.7.0 | 46 of 46 pass (adds five tests for simultaneous bids, buy-now purchases and settlement) (also 7 December) |
 | The same MySQL started with `explicit_defaults_for_timestamp=OFF`, the default of MariaDB before 10.10 and MySQL 5.7, in strict and non-strict SQL modes | Setup completes and 46 of 46 pass |
-| Email queue (`mail_worker.php`) | 9 of 9 pass, using a simulated sender |
+| Integration, MariaDB 10.6.28, in its default strict SQL mode and in non-strict mode (7 December). Like MariaDB 10.4 in XAMPP, it has `explicit_defaults_for_timestamp=OFF` | Setup completes and 46 of 46 pass in both modes |
+| Email queue (`mail_worker.php`) | 9 of 9 pass, using a simulated sender (also 7 December) |
 | `bin/send-emails.php --send` against a local test SMTP server | The 21 queued emails of a demo run arrive, over STARTTLS and over implicit TLS; a wrong password and an untrusted certificate are refused and the email stays queued |
-| Website (`http_stage2.py`) | 43 of 43 scenario groups pass, also with `gd` or `exif` switched off |
+| Website (`http_stage2.py`) | 43 of 43 scenario groups pass, also with `gd` or `exif` switched off (also 7 December) |
+| Website on MySQL 26.7.0 and on MariaDB 10.6.28 in strict and non-strict mode, through PHP's built-in server (7 December). This was a separate scripted check over HTTP, because `http_stage2.py` uses SQLite | After `php bin/setup.php --demo`, every page loads without a PHP warning for a guest and the four demo accounts, including all 17 listing pages and the demo photos. Registering signs the new user in; a bid appears for the other buyer; Buy now creates an order for both sides; Mark as paid and a rating change the seller's average; an auction that reaches its end time is won by the highest bidder, and both sides get a notification and an order |
 | Apache 2.4.67 (PHP through PHP-FPM) with MySQL, folder placed under the web root | Every page loads for a guest and the four demo accounts; everything outside `stage2/` returns 403 |
 | Real browser | The login pop-up opens, a bid placed in a second session appears on the listing page without a reload, a new bid changes the My Bids status from Outbid to Winning, the seller's Mark as paid button changes an order to Completed and shows the payment time, a buyer's rating of that order appears for both sides and changes the seller's average on the listing page, a click on Buy now sells the item at once and puts the order under My Orders, My Listings shows an outcome line for every auction, My Watchlist shows one for every finished auction, the navigation bar shows the unread notification count, a seller's edit of an unbid listing is saved, Browse lists finished auctions with their outcome, and the demo photos show in the lists and on the listing pages, where a seller's uploaded photo appears and can be replaced or removed |
 
 Also checked: the HTML of every page, for a guest and the four demo accounts (170 pages), is well formed: tags are balanced, ids are unique and every label points at its field. The code uses no function or syntax newer than PHP 8.2, the version in XAMPP; this was checked by reading the code, not by running it on 8.2.
 
-Not verified: a real MariaDB server (the XAMPP default), XAMPP's and MAMP's own Apache and PHP builds, and delivery through a real email provider.
+Not verified: MariaDB 10.4 itself (the version in XAMPP; 10.6 was tested instead), XAMPP's and MAMP's own Apache and PHP builds, and delivery through a real email provider.
 
 The website test starts its own PHP server on a local port with a temporary SQLite file. It expects the two Bootstrap files to be in place (see "Installing Bootstrap"). It covers valid bids, rejected amounts and invalid input, guests, missing form tokens, late bids, live updates read from a second session, the My Bids status before and after an auction closes, the outcome notifications for buyer and seller, the unread notification count in the navigation bar, editing a listing before its first bid, the category on Browse rows and the Browse list of finished auctions, the seller marking an order as paid and the payment time shown to both sides, the buyer rating the seller of a paid order (once, and not before payment) and the average on the listing page, the buy-now price on the create form and the lists, item photos (shown in the lists and on listing pages, uploaded with a new auction, replaced and removed on the edit page, and refused when the file is not a picture or is too large), a buy-now purchase that sells the item at once and refuses a later buyer or bid, the outcome shown on the seller list (including an auction that ends below its reserve), the outcome shown on My Watchlist for won, sold, unsold and cancelled auctions, and Browse, My Watchlist and Recommended closing an auction that is past its end time. If `php` is not on the command path, set `PHP_BIN` to the PHP binary (for example MAMP's) before running it.
 
