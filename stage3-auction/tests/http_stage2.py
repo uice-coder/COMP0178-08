@@ -120,9 +120,9 @@ def run(url, database, photo_dir):
         return session
 
     # A first-time visitor can log in from a page that already started its session.
-    buyer = login('buyer@example.test', 'listing.php?item_id=1')
-    seller = login('seller@example.test')
-    rival = login('rival@example.test')
+    buyer = login('leah@example.test', 'listing.php?item_id=1')
+    seller = login('zimu@example.test')
+    rival = login('taylor@example.test')
     both = login('both@example.test')
     guest = browser()
     done('login CSRF rejection, token rotation, and direct-detail entry')
@@ -141,8 +141,8 @@ def run(url, database, photo_dir):
 
     with sqlite3.connect(database) as db:
         scalar = lambda sql, args=(): db.execute(sql, args).fetchone()[0]
-        buyer_id = scalar("SELECT userID FROM User WHERE email='buyer@example.test'")
-        rival_id = scalar("SELECT userID FROM User WHERE email='rival@example.test'")
+        buyer_id = scalar("SELECT userID FROM User WHERE email='leah@example.test'")
+        rival_id = scalar("SELECT userID FROM User WHERE email='taylor@example.test'")
 
         # The demo data has no cancelled auction and none without a photo, so one is made here before anything
         # else is checked: the dual-role account lists a camping stove, the buyer watches it, and its seller
@@ -175,8 +175,8 @@ def run(url, database, photo_dir):
         assert 'City bicycle' in request(guest, f'browse.php?cat={sports_id}')
         # The seller's name is followed by the average of their ratings; the demo starts with one rating of 4.
         seller_line = lambda page: re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', re.search(r'<strong>Seller:</strong>.*?</li>', page, re.S).group(0))).strip()
-        assert seller_line(detail_page) == 'Seller: Alex R · ★ 4.0 out of 5 (1 rating)'
-        assert seller_line(request(seller, listing)) == 'Seller: Alex R (you) · ★ 4.0 out of 5 (1 rating)'
+        assert seller_line(detail_page) == 'Seller: Zimu Gao · ★ 4.0 out of 5 (1 rating)'
+        assert seller_line(request(seller, listing)) == 'Seller: Zimu Gao (you) · ★ 4.0 out of 5 (1 rating)'
         assert '<strong>Condition:</strong> Used — good' in detail_page
         lamp_page = request(guest, 'listing.php?item_id=3')
         assert '>Home &amp; Garden</a>' in lamp_page and seller_line(lamp_page) == 'Seller: OakAndVinyl C · no ratings yet'
@@ -305,9 +305,36 @@ def run(url, database, photo_dir):
         users_before = scalar('SELECT COUNT(*) FROM User')
         request(registration_session, 'process_registration.php', reg, expected=403)
         assert scalar('SELECT COUNT(*) FROM User') == users_before
-        assert 'Registration successful!' in request(registration_session, 'process_registration.php', reg | {'csrf_token': reg_token})
+        assert 'action="logout.php"' not in request(registration_session, 'browse.php'), 'A rejected form must not sign anyone in'
+
+        def session_id(session):
+            jar = next(h.cookiejar for h in session.handlers if isinstance(h, urllib.request.HTTPCookieProcessor))
+            return next(cookie.value for cookie in jar if cookie.name == 'PHPSESSID')
+
+        id_before = session_id(registration_session)
+        registered = request(registration_session, 'process_registration.php', reg | {'csrf_token': reg_token})
+        assert 'Registration successful!' in registered and 'signed in as a buyer' in registered
         assert scalar('SELECT COUNT(*) FROM User') == users_before + 1
-        done('registration CSRF and valid account persistence')
+
+        # The new account is signed in straight away with the role chosen on the form, and, as at login,
+        # with a new session ID and a new form token.
+        assert session_id(registration_session) != id_before, 'Registration must replace the session ID'
+        signed_in = request(registration_session, 'browse.php')
+        assert 'action="logout.php"' in signed_in and 'mybids.php' in signed_in and 'create_auction.php' not in signed_in
+        assert csrf_token(signed_in, 'logout.php') != reg_token, 'Registration must rotate the account CSRF token'
+        assert scalar('SELECT COUNT(*) FROM Buyer b JOIN User u ON u.userID=b.userID WHERE u.email=?', ('http-new@example.test',)) == 1
+        assert 'Create new auction' not in request(registration_session, 'create_auction.php')  # a buyer is sent on to Browse
+
+        # A new seller can open the create-auction form at once, without a separate login.
+        seller_registration = browser()
+        seller_reg_token = csrf_token(request(seller_registration, 'register.php'), 'process_registration.php')
+        registered = request(seller_registration, 'process_registration.php', reg | {
+            'email': 'http-new-seller@example.test', 'accountType': 'seller', 'csrf_token': seller_reg_token})
+        assert 'signed in as a seller' in registered
+        signed_in = request(seller_registration, 'browse.php')
+        assert 'create_auction.php' in signed_in and 'mylistings.php' in signed_in and 'mybids.php' not in signed_in
+        assert 'action="create_auction_result.php"' in request(seller_registration, 'create_auction.php')
+        done('registration CSRF, valid account persistence and automatic sign-in')
 
         create_token = csrf_token(request(seller, 'create_auction.php'), 'create_auction_result.php')
         item_title = '<b>HTTP listing</b>'
@@ -334,7 +361,7 @@ def run(url, database, photo_dir):
         assert 'Highest bid is below the reserve of £65.00.' in seller_list  # City bicycle, highest bid £51
         assert 'Reserve of £30.00 met.' in seller_list  # Compact zoom camera
         assert 'No bids yet.' in seller_list  # Encyclopaedia collection
-        assert '>Sold</span> To PixelFox B for £35.00. Payment awaited.' in seller_list
+        assert '>Sold</span> To Leah Li for £35.00. Payment awaited.' in seller_list
         assert '>Not sold</span> No bids.' in seller_list and '>Cancelled<' not in seller_list
         assert 'To Taylor S for £24.00. Payment received.' in seller_list  # silver ring, already paid
         assert 'The highest bid of £45.00 was below the reserve of £60.00.' in seller_list  # wireless speaker
@@ -450,7 +477,7 @@ def run(url, database, photo_dir):
         # Every page with the navigation bar shows it, including the registration page, which does not use the database itself.
         for path in ('browse.php', listing, 'mybids.php', 'notifications.php', 'register.php'):
             assert nav_count(buyer, path) == buyer_unread, path
-        seller_id = scalar("SELECT userID FROM User WHERE email='seller@example.test'")
+        seller_id = scalar("SELECT userID FROM User WHERE email='zimu@example.test'")
         assert nav_count(rival) == unread(rival_id) and nav_count(seller) == unread(seller_id)
         assert 'notifications.php' not in request(guest, 'browse.php')
 
@@ -499,10 +526,10 @@ def run(url, database, photo_dir):
 
         # Two orders exist now: the demo chaise longue and the bicycle, both sold by the seller to the buyer.
         seller_orders = request(seller, 'myorders.php')
-        assert seller_orders.count('Mark as paid') == 2 and 'buyer@example.test' in seller_orders
+        assert seller_orders.count('Mark as paid') == 2 and 'leah@example.test' in seller_orders
         buyer_orders = request(buyer, 'myorders.php')
-        assert 'Mark as paid' not in buyer_orders and 'seller@example.test' in buyer_orders
-        assert 'buyer@example.test' not in request(rival, 'myorders.php')
+        assert 'Mark as paid' not in buyer_orders and 'zimu@example.test' in buyer_orders
+        assert 'leah@example.test' not in request(rival, 'myorders.php')
         order_id = scalar('SELECT orderID FROM SaleOrder WHERE auctionID=1')
         paid = {'action': 'mark_paid', 'order_id': order_id, 'csrf_token': csrf_token(seller_orders, 'myorders.php')}
         request(guest, 'myorders.php', paid, expected=403)
@@ -530,7 +557,7 @@ def run(url, database, photo_dir):
         assert 'The seller confirmed your payment of £66.00 for City bicycle' in request(buyer, 'notifications.php')
         assert 'confirmed your payment of £66.00 for City bicycle' not in request(rival, 'notifications.php')
         seller_list = request(seller, 'mylistings.php')
-        assert 'To PixelFox B for £66.00. Payment received.' in seller_list and 'To PixelFox B for £35.00. Payment awaited.' in seller_list
+        assert 'To Leah Li for £66.00. Payment received.' in seller_list and 'To Leah Li for £35.00. Payment awaited.' in seller_list
         done('seller marks an order paid once; buyer sees it completed and is notified')
 
         # Seller ratings. The demo starts with one: the rival's 4 stars for the paid silver ring order.
@@ -623,7 +650,7 @@ def run(url, database, photo_dir):
 
         bought = request(buyer, 'buy_now.php', {'auction_id': buy_id, 'csrf': csrf_token(only_buy, 'buy_now.php', 'csrf')})
         assert 'You bought this item. It is under My Orders.' in bought
-        assert re.search(r'Sold to PixelFox B\s+for £40\.00 with Buy now\.', bought)
+        assert re.search(r'Sold to Leah L\s+for £40\.00 with Buy now\.', bought)
         assert 'action="buy_now.php"' not in bought and 'Buy-now price:' not in bought and 'data-status="sold"' in bought
         assert scalar('SELECT status FROM Auction WHERE auctionID=?', (buy_id,)) == 'sold'
         # The auction ended at the sale, not at its planned end an hour later. (An auction bought in the
@@ -646,7 +673,7 @@ def run(url, database, photo_dir):
         finished_row = row(request(guest, 'browse.php?show=finished&keyword=buy-now'), 'HTTP buy-now listing')
         assert 'Sold for £40.00.' in finished_row and 'This auction has ended' in finished_row and 'Buy now £' not in finished_row
         assert 'HTTP buy-now listing' not in request(guest, 'browse.php?keyword=buy-now')
-        assert 'To PixelFox B for £40.00. Payment awaited.' in row(request(seller, 'mylistings.php'), 'HTTP buy-now listing')
+        assert 'To Leah Li for £40.00. Payment awaited.' in row(request(seller, 'mylistings.php'), 'HTTP buy-now listing')
         done('buy now sells the item at once to one buyer; a later buyer and a later bid are refused, and everyone involved is notified')
 
         # Item photos. Every demo auction has one, stored by setup. The camping stove made above has none.

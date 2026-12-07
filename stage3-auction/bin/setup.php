@@ -19,9 +19,9 @@ try {
         $service=new AuctionService($db);
         // Shared password for the four local demo accounts; the same as the Stage 1 fixtures.
         $password = 'DemoPass!2026';
-        $seller=$service->register('Alex R','seller@example.test',$password,'seller');
-        $buyer=$service->register('PixelFox B','buyer@example.test',$password,'buyer');
-        $rival=$service->register('Taylor S','rival@example.test',$password,'buyer');
+        $seller=$service->register('Zimu Gao','zimu@example.test',$password,'seller');
+        $buyer=$service->register('Leah Li','leah@example.test',$password,'buyer');
+        $rival=$service->register('Taylor S','taylor@example.test',$password,'buyer');
         $both=$service->register('OakAndVinyl C','both@example.test',$password,'both');
         $cats=[];foreach($service->categories() as $c) $cats[$c['name']]=$c['id'];
         // The demo items' photos are in demo-photos/. Setup stores a copy of each one the way an upload is stored.
@@ -98,7 +98,7 @@ try {
             $service->completeOrder($seller['id'],$order['order_id']);
             $service->rateOrder($rival['id'],$order['order_id'],4,'Well packed and posted the next day.');
         }
-        echo "Demo accounts created: seller@example.test, buyer@example.test, rival@example.test, both@example.test.\nDemo password: DemoPass!2026\n";
+        echo "Demo accounts created: zimu@example.test, leah@example.test, taylor@example.test, both@example.test.\nDemo password: DemoPass!2026\n";
     }
     echo "Setup complete ($driver). Start: php -S 127.0.0.1:8080 -t stage2\n";
 } catch(Throwable $e) {fwrite(STDERR,'Setup failed: '.$e->getMessage()."\n");exit(1);}

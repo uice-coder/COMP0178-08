@@ -204,4 +204,24 @@ function print_listing_li($item_id, $title, $desc, $price, $num_bids, $end_time,
   );
 }
 
+// start_user_session:
+// Marks the current session as signed in. Login and registration both call
+// this, so a new account gets exactly the same session values as a login.
+// The session ID and the form token are replaced, so that values handed out
+// before signing in cannot be reused afterwards.
+function start_user_session($userID, $firstName, $isBuyer, $isSeller) {
+  session_regenerate_id(true);
+  $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+
+  unset($_SESSION['bid_csrf'], $_SESSION['bid_feedback']);
+
+  $_SESSION['logged_in'] = true;
+  $_SESSION['userID'] = (int) $userID;
+  $_SESSION['username'] = $firstName;
+  $_SESSION['is_buyer'] = (bool) $isBuyer;
+  $_SESSION['is_seller'] = (bool) $isSeller;
+
+  $_SESSION['account_type'] = $isSeller ? 'seller' : 'buyer';
+}
+
 ?>

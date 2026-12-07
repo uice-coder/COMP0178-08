@@ -4,6 +4,7 @@
 
 session_start();
 require_once __DIR__."/db.php";
+require_once __DIR__."/utilities.php";
 
 if($_SERVER["REQUEST_METHOD"]!=="POST"){
     header("Location:index.php");
@@ -63,18 +64,7 @@ try{
         exit("This account does not have a valid role.");
     }
 
-    session_regenerate_id(true);
-    $_SESSION['csrf_token']=bin2hex(random_bytes(32));
-  
-    unset($_SESSION['bid_csrf'], $_SESSION['bid_feedback']);
-
-    $_SESSION["logged_in"]=true;
-    $_SESSION["userID"]=$user["userID"];
-    $_SESSION["username"]=$user["firstName"];
-    $_SESSION["is_buyer"]=$isBuyer;
-    $_SESSION["is_seller"]=$isSeller;
-
-    $_SESSION["account_type"]=$isSeller?"seller":"buyer";
+    start_user_session($user["userID"], $user["firstName"], $isBuyer, $isSeller);
 
     header("refresh:5;url=index.php");
     echo'<div class="text-center">

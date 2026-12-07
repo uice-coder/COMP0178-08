@@ -1,11 +1,12 @@
 <?php
 
-// Validate the registration form, create the account and report the result.
+// Validate the registration form, create the account, sign the new user in and report the result.
 if(session_status()===PHP_SESSION_NONE){
     session_start();
 }
 
 require_once __DIR__."/db.php";
+require_once __DIR__."/utilities.php";
 
 if($_SERVER["REQUEST_METHOD"]!=="POST") {
     header("Location:register.php");
@@ -91,8 +92,17 @@ try{
 
     $pdo->commit();
 
-    echo"<h2>Registration successful!</h2>";
-    echo'<a href="index.php">Return to homepage</a>';
+    // The account exists now, so sign the new user in straight away instead of
+    // asking for the same email and password again on the login form.
+    start_user_session($userID, $firstName, $accountType==="buyer", $accountType==="seller");
+
+    // $accountType is one of the two fixed words checked above, so it is safe to print.
+    header("refresh:5;url=index.php");
+    echo'<div class="text-center">
+            <h2>Registration successful!</h2>
+            <p>You are now signed in as a '.$accountType.'. You will be redirected to the homepage in 5 seconds.</p>
+            <a href="index.php">Go to homepage now</a>
+          </div>';
 }
 
 catch(PDOException $e){
